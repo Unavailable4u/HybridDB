@@ -69,6 +69,12 @@ def check(observation: dict, history_days: float, unused_index_days: int) -> lis
                 f"{scans} full scans, about {t['seq_tup_read'] // scans} rows each, against "
                 f"{t['idx_scan']} index scans. Look for a filter column that needs an index.",
             ))
+        if t.get("agent_can_read"):
+            found.append(Advice(
+                "agent_can_read", target, f"The agent's role is able to read {target}",
+                "A grant to PUBLIC or to the role allows it. The agent does not read rows, "
+                "but revoke the grant if it should not be able to.",
+            ))
         if t["n_dead_tup"] >= 10_000 and t["n_dead_tup"] > 0.2 * max(t["n_live_tup"], 1):
             found.append(Advice(
                 "dead_rows", target, f"{target} has many dead rows",

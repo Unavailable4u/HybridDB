@@ -14,6 +14,7 @@ make setup          # creates .env with a random database password
 nano .env           # paste your key after LLM_API_KEY=  (optional)
 make up             # builds the image and starts the database
 make demo           # creates a slow table and lets the agent find it
+make demo-writes    # a busy-writing table, where an index should not pay off
 make rehearse       # tries each suggestion on a temporary copy
 make advice         # shows open advice and verdicts
 ```
@@ -37,8 +38,8 @@ before and after each suggestion, and deletes the copy.
 
 | Verdict | Meaning |
 |---|---|
-| verified | At least 20% and 0.1 ms per call faster, with no query clearly slower |
-| rejected | No clear gain, or a query got slower |
+| verified | At least 20% and 0.1 ms per call faster, no query clearly slower, and worth its write cost |
+| rejected | No clear gain, a query got slower, or writes cost more than reads save |
 | redundant | Another verified index does the same job |
 | not_tested | Not an allowed action, or no query could be replayed |
 
@@ -46,7 +47,7 @@ Know its limits:
 
 - Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
 - Only one-table `SELECT`s with `=` filters are replayed, with values sampled from the table, not your real traffic.
-- Insert cost is a rough figure and does not change the verdict.
+- Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.\n- For a multi-column index, the smaller versions are tried too and offered if they pass.
 - Making the copy reads the whole database, so run it at a quiet time. It needs free disk of about 1.5 times the size.
 - Functions called by your queries run again in the copy, including any that reach outside the database.
 
@@ -67,9 +68,17 @@ It comes from reading the text, so treat it as an early warning, not a guarantee
 
 ## What leaves your machine
 
-Nothing without a key. With a key, the model provider receives table, column and index names, row and scan counts,
-and query shapes with string literals removed. Rows are never read: the agent's database role has no access to them.
-Names themselves can be sensitive, so check this is acceptable before using real data.
+Nothing without a key. With a key, the model provider receives:
+
+- table, column and index names, and column types
+- row and scan counts and query timings
+- query shapes, with string and number values removed
+
+It does not receive rows. The agent is granted no access to your tables. If you have granted a table to `PUBLIC`,
+the agent's role could read it too, and the agent reports that. Names can themselves be sensitive.
+To keep everything on your machine, leave the key empty, or point `LLM_BASE_URL` at a model you run yourself.
+
+The model you choose affects which suggestions appear. It does not affect what is allowed to run.
 
 ## Current limits
 

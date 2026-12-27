@@ -14,4 +14,4 @@ SELECT pg_stat_force_next_flush();
 ANALYZE shop.orders;
 
 SELECT format('SELECT count(*), sum(total) FROM shop.orders WHERE customer_id = %s', i)
-  FROM generate_series(1, 60) AS i \gexec
+  FROM generate_series(1, 1000) AS i \gexec

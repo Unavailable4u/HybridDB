@@ -1,5 +1,6 @@
 """A throwaway physical copy of the running database, reachable only through a private socket."""
 import contextlib
+import glob
 import os
 import shutil
 import subprocess
@@ -8,10 +9,22 @@ import tempfile
 PORT = 5499
 
 
+def _base() -> str:
+    return os.environ.get("HYBRIDDB_REHEARSAL_DIR") or "/var/lib/postgresql"
+
+
+def remove_leftovers() -> None:
+    """A copy holds all the data, so one left by a killed run must not stay on disk."""
+    for data in glob.glob(os.path.join(_base(), "rehearsal-*")):
+        subprocess.run(["pg_ctl", "-D", data, "-m", "immediate", "-w", "stop"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(data, ignore_errors=True)
+
+
 @contextlib.contextmanager
 def clone(cluster_bytes: int):
     """Yields the socket directory of the copy. Everything is deleted afterwards."""
-    base = os.environ.get("HYBRIDDB_REHEARSAL_DIR") or "/var/lib/postgresql"
+    base = _base()
     needed = int(cluster_bytes * 1.5) + 512 * 1024 * 1024
     free = shutil.disk_usage(base).free
     if free < needed:

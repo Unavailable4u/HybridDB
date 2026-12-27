@@ -24,6 +24,16 @@ One entry per run. Keep failed runs.
   The two overlapping indexes were proposed again.
 - Conclusion: passed. Proposals differ between runs, so results need repeated runs.
 
+## 2026-12-28: first rehearsal in the container
+
+- Commit: 30a4752
+- Question: does rehearsal run on the PostgreSQL 18 image?
+- Pass condition: a verdict is produced.
+- Setup: as before.
+- Runs and results: one run. The model proposed only `(customer_id, total)`. Verified: 6.184 ms to 0.021 ms per call,
+  inserts +171% (one timing).
+- Conclusion: passed. A verdict said nothing about whether a smaller index would do, and ignored write cost.
+
 ## YYYY-MM-DD: name
 
 - Commit:

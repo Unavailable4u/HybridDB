@@ -18,7 +18,7 @@ noticeable downtime?
 Lost or wrong rows (target: none), downtime, p99 latency during a change, speed after it, share of bad proposals
 rejected, model cost.
 
-## Compare against
+Run every experiment with at least two models of different strength. Expected: the model changes which suggestions\nappear, not what is allowed to run.\n\n## Compare against
 
 No action; rules only; an index-only advisor; a model with no checking step.
 

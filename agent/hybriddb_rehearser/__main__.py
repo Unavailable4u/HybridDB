@@ -11,14 +11,15 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from . import logic
-from .clone import PORT, clone
+from .clone import PORT, clone, remove_leftovers
 
 SAMPLES = 20
 ROUNDS = 3
+WRITE_ROUNDS = 5
 WRITE_ROWS = 5000
 
 QUERIES = """
-SELECT s.query, s.calls, r.rolname
+SELECT s.queryid::text AS id, s.query, s.calls, r.rolname
   FROM public.pg_stat_statements s
   JOIN pg_roles r ON r.oid = s.userid
  WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
@@ -129,7 +130,7 @@ def write_time(copy: Copy, action: logic.Action, info: dict) -> float | None:
     try:
         conn = copy.as_role(info["owner"])
         admin = copy.as_role("postgres")
-        for _ in range(ROUNDS):
+        for _ in range(WRITE_ROUNDS):
             # Clear what the last rolled-back insert left behind, so every timing starts the same way.
             admin.execute(sql.SQL("VACUUM {}").format(sql.Identifier(action.schema, action.table)))
             with conn.transaction(force_rollback=True):
@@ -162,10 +163,33 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
                           for q, b, a in zip(queries, before, after)]}
     verdict, summary, ratio = logic.judge(before, after, calls)
     after_ms = sum(t * c for t, c in zip(after, calls)) / sum(calls)
-    return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail}
+    return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail,
+            "replayed": [{"id": q["id"], "calls": q["calls"], "saved_ms": b - a}
+                         for q, b, a in zip(queries, before, after)]}
 
 
-def add_write_cost(copy: Copy, item: dict, number: int) -> None:
+def recent_traffic(primary, hours: int) -> dict:
+    """Growth of the counters since the agent's earliest usable snapshot in the window."""
+    snapshot = primary.execute(
+        """SELECT tables, statements FROM hybriddb.snapshots
+            WHERE taken_at >= now() - make_interval(hours => %s) AND tables -> 0 ? 'relid'
+            ORDER BY taken_at LIMIT 1""",
+        (hours,)).fetchone()
+    if snapshot is None:           # nothing to compare with, so nothing is known about recent traffic
+        return {"hours": hours, "written": {}, "calls": {}}
+    live = primary.execute(
+        "SELECT relid::bigint AS relid, schemaname AS schema, relname AS name, n_tup_ins + n_tup_upd AS written "
+        "FROM pg_stat_user_tables").fetchall()
+    # Matched by relid, not name: a table that was dropped and created again starts from zero.
+    earlier = {t["relid"]: t["n_tup_ins"] + t["n_tup_upd"] for t in snapshot["tables"]}
+    return {
+        "hours": hours,
+        "written": {(t["schema"], t["name"]): logic.since(t["written"], earlier.get(t["relid"])) for t in live},
+        "calls": {q["id"]: q["calls"] for q in snapshot["statements"]},
+    }
+
+
+def add_write_cost(copy: Copy, item: dict, number: int, traffic: dict) -> None:
     """Runs after every read timing, because it vacuums the tables and so changes how reads behave."""
     action = item["action"]
     info = table_info(copy.as_role("postgres"), action)
@@ -175,11 +199,57 @@ def add_write_cost(copy: Copy, item: dict, number: int) -> None:
     with_index = write_time(copy, action, info)
     admin.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(action.schema, index_name)))
     without = write_time(copy, action, info)
-    if with_index and without:
-        item["detail"]["write_ms"] = {"rows": WRITE_ROWS, "without": without, "with": with_index}
-        item["summary"] += f"; inserts {(with_index / without - 1) * 100:+.0f}%"
-    else:
+    if not (with_index and without):
         item["summary"] += "; insert cost not measured"
+        return
+    item["summary"] += f"; inserts {(with_index / without - 1) * 100:+.0f}%"
+    written = traffic["written"].get((action.schema, action.table))
+    calls = [logic.since(q["calls"], traffic["calls"].get(q["id"])) for q in item["replayed"]]
+    item["detail"]["write_ms"] = {"rows": WRITE_ROWS, "without": without, "with": with_index}
+    if written is None or not sum(calls):
+        item["summary"] += f"; no traffic to weigh in the last {traffic['hours']} h"
+        return
+    saved = sum(c * q["saved_ms"] for c, q in zip(calls, item["replayed"]))
+    added = written * max(with_index - without, 0) / WRITE_ROWS
+    worth_it, text = logic.weigh_writes(saved, added)
+    item["detail"]["window"] = {"hours": traffic["hours"], "rows_written": written, "read_calls": sum(calls),
+                                "saved_ms": saved, "added_ms": added}
+    item["summary"] += f"; last {traffic['hours']} h: {text}"
+    if item["verdict"] == "verified" and not worth_it:
+        item["verdict"] = "rejected"
+        item["summary"] = "costs more on writes than it saves. " + item["summary"]
+
+
+def smaller_candidates(todo: list[dict]) -> list[dict]:
+    seen = {(i["action"].schema, i["action"].table, i["action"].columns, i["action"].include) for i in todo}
+    extra = []
+    for item in todo:
+        for action in logic.smaller_versions(item["action"]):
+            key = (action.schema, action.table, action.columns, action.include)
+            if key not in seen:
+                seen.add(key)
+                extra.append({"advice_id": None, "parent": item["advice_id"], "action": action,
+                              "sql": action.sql("x"), "ratio": 1.0, "detail": {}})
+    return extra
+
+
+def save_smaller(primary, item: dict) -> None:
+    """A smaller version that passed becomes a suggestion of its own."""
+    action = item["action"]
+    columns = "_".join(action.key_names)
+    name = f"idx_{action.table}_{columns}"[:63]
+    statement = action.sql(name).replace("CREATE INDEX", "CREATE INDEX CONCURRENTLY", 1)
+    table = f"{action.schema}.{action.table}"
+    row = primary.execute(
+        """INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
+           VALUES ('rehearsal', 'smaller_index', %s, %s, %s, %s, 1)
+           ON CONFLICT (source, kind, target) DO UPDATE SET
+             suggested_sql = excluded.suggested_sql, updated_at = now(),
+             status = CASE WHEN hybriddb.advice.status = 'dismissed' THEN 'dismissed' ELSE 'open' END
+           RETURNING id""",
+        (f"{table}({columns})", f"Smaller index on {table} ({', '.join(action.key_names)})",
+         f"A cheaper version of advice {item['parent']}, found by trying it.", statement)).fetchone()
+    item["advice_id"], item["sql"] = row["id"], statement
 
 
 def record(primary, result: dict) -> None:
@@ -192,7 +262,16 @@ def record(primary, result: dict) -> None:
 
 def main() -> int:
     database = os.environ.get("HYBRIDDB_DATABASE") or os.environ.get("POSTGRES_DB") or "hybriddb"
+    hours = int(os.environ.get("HYBRIDDB_WINDOW_HOURS") or "24")
     with connect(database, "/var/run/postgresql") as primary:
+        # One rehearsal at a time, so anything left over from a killed run is safe to delete.
+        if not primary.execute("SELECT pg_try_advisory_lock(hashtext('hybriddb_rehearser')) AS ok").fetchone()["ok"]:
+            print("A rehearsal is already running.", file=sys.stderr)
+            return 1
+        remove_leftovers()
+        # Smaller versions are worked out afresh each time.
+        primary.execute("UPDATE hybriddb.advice SET status = 'resolved', updated_at = now() "
+                        "WHERE source = 'rehearsal' AND status = 'open'")
         advice = primary.execute(
             "SELECT id, suggested_sql FROM hybriddb.advice WHERE status = 'open' AND suggested_sql IS NOT NULL "
             "ORDER BY id").fetchall()
@@ -218,7 +297,9 @@ def main() -> int:
                 return 1
             print(f"Copying the database ({size >> 20} MB)...", flush=True)
             # ANALYZE goes last: it changes planner statistics and cannot be undone in the copy.
+            todo += smaller_candidates(todo)
             todo.sort(key=lambda item: item["action"].kind == "analyze")
+            traffic = recent_traffic(primary, hours)
             with clone(size) as sockets:
                 copy = Copy(database, sockets)
                 try:
@@ -233,12 +314,18 @@ def main() -> int:
                     for number, item in enumerate(todo):
                         if item["action"].kind == "index" and "after_ms" in item:
                             try:
-                                add_write_cost(copy, item, number)
+                                add_write_cost(copy, item, number, traffic)
                             except psycopg.Error:
                                 item["summary"] += "; insert cost not measured"
                 finally:
                     copy.close()
 
+        # Smaller versions are kept only if they pass.
+        for item in [r for r in results if r["advice_id"] is None]:
+            if item["verdict"] == "verified":
+                save_smaller(primary, item)
+            else:
+                results.remove(item)
         logic.drop_redundant([r for r in results if r["action"] is not None])
         for result in sorted(results, key=lambda r: r["advice_id"]):
             record(primary, result)

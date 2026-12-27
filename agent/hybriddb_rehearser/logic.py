@@ -116,6 +116,29 @@ def judge(before: list[float], after: list[float], calls: list[int]) -> tuple[st
     return "rejected", f"no clear gain: {summary}", ratio
 
 
+def smaller_versions(action: Action) -> list[Action]:
+    """Cheaper indexes worth trying beside a suggested one: leading key columns, and no INCLUDE."""
+    if action.kind != "index":
+        return []
+    lengths = list(range(1, len(action.columns)))
+    if action.include:
+        lengths.append(len(action.columns))
+    return [Action("index", action.schema, action.table, action.columns[:n]) for n in lengths]
+
+
+def weigh_writes(saved_ms: float, added_ms: float) -> tuple[bool, str]:
+    """Compare read time saved with write time added over the same window."""
+    text = f"reads save {saved_ms:.0f} ms, writes add {added_ms:.0f} ms"
+    return saved_ms > added_ms, text
+
+
+def since(current: int, earlier: int | None) -> int:
+    """Growth of a counter. A counter that went down was reset, so all of it is new."""
+    if earlier is None or current < earlier:
+        return current
+    return current - earlier
+
+
 def drop_redundant(results: list[dict]) -> None:
     """Of two verified indexes where one covers the other, keep the bigger only if it is clearly faster."""
     verified = [r for r in results if r["verdict"] == "verified" and r["action"].kind == "index"]

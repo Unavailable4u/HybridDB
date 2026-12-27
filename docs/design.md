@@ -29,7 +29,7 @@ A hung or crashed model call therefore cannot take the database down.
 
 | Part | Reads your rows | Talks to the model | Runs suggested changes |
 |---|---|---|---|
-| Agent | No | Yes | No |
+| Agent | No (granted nothing) | Yes | No |
 | Rehearser | Yes | No | Only in the copy, rebuilt from parsed parts |
 
 The rehearser runs each replayed query as the role that first ran it, so a query cannot gain rights in the copy.
@@ -48,6 +48,8 @@ Level 4 always needs a person.
 
 ## Open questions
 
+- Recent read counts come from snapshots that keep only the 15 slowest queries, so a query outside them is
+  counted over its whole life.
 - How to replay real traffic. Sampled values work only for simple equality filters.
 - How to show two schemas give the same answers, beyond testing.
 - How to keep a clone in step with a database that is still being written to.

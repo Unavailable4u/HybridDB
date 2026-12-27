@@ -1,6 +1,6 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 
-.PHONY: setup up down logs psql status observe advice rehearse demo test reset
+.PHONY: setup up down logs psql status observe advice rehearse demo demo-writes test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -38,6 +38,12 @@ demo:
 	$(MAKE) observe
 	@sleep 15
 	$(MAKE) status advice
+
+# Scenario with many writes and few reads.
+demo-writes:
+	$(PSQL) -q -o /dev/null < demo/02_write_heavy.sql
+	@sleep 2
+	$(MAKE) observe
 
 test:
 	PYTHONPATH=agent python3 -m unittest discover -s tests -v

@@ -17,7 +17,8 @@ def build_prompt(observation: dict) -> str:
     ]
     wanted = {(t["schema"], t["name"]) for t in tables}
     indexes = [i["definition"] for i in observation["indexes"] if (i["schema"], i["table"]) in wanted][:30]
-    payload = {"tables": tables, "indexes": indexes, "queries": observation["statements"][:10]}
+    queries = [{k: v for k, v in q.items() if k != "id"} for q in observation["statements"][:10]]
+    payload = {"tables": tables, "indexes": indexes, "queries": queries}
     return json.dumps(payload, separators=(",", ":"), default=str)[:14_000]
 
 

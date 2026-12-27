@@ -1,9 +1,10 @@
 import unittest
 
 from hybriddb_agent.collector import redact
+from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import check, classify_risk
-from hybriddb_rehearser.logic import bind_columns, drop_redundant, judge, parse as parse_action
+from hybriddb_rehearser.logic import bind_columns, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -64,6 +65,17 @@ class PrivacyAndModelTests(unittest.TestCase):
     def test_a_quote_in_a_comment_does_not_expose_a_literal(self):
         self.assertNotIn("hunter2", redact("SELECT 1 -- don't\n WHERE p = 'hunter2'"))
 
+    def test_numbers_are_removed_but_markers_and_names_stay(self):
+        out = redact('SELECT "o\'brien", t2.a FROM t2 WHERE ssn = 987654321 AND n = $1 AND m = \'hunter2\'')
+        self.assertNotIn("987654321", out)
+        self.assertNotIn("hunter2", out)
+        for kept in ('"o\'brien"', "t2.a", "$1"):
+            self.assertIn(kept, out)
+
+    def test_the_prompt_has_no_row_values_or_query_ids(self):
+        seen = {"tables": [], "indexes": [], "statements": [{"id": "77", "query": "SELECT $1", "calls": 1}]}
+        self.assertNotIn("77", build_prompt(seen))
+
     def test_model_cannot_set_its_own_risk(self):
         reply = ('[{"kind":"k","target":"t","title":"x","reason":"y",'
                  '"suggested_sql":"DROP TABLE t","risk":1}]')
@@ -94,6 +106,16 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(judge([10.0], [9.5], [60])[0], "rejected")
         self.assertEqual(judge([0.02], [0.01], [60])[0], "rejected")        # noise
         self.assertEqual(judge([10.0, 1.0], [1.0, 5.0], [60, 1])[0], "rejected")
+
+    def test_smaller_versions_are_tried(self):
+        action = parse_action("CREATE INDEX ON t (a, b) INCLUDE (c)")
+        self.assertEqual([x.all_names for x in smaller_versions(action)], [["a"], ["a", "b"]])
+        self.assertEqual(smaller_versions(parse_action("CREATE INDEX ON t (a)")), [])
+
+    def test_writes_are_weighed_against_reads(self):
+        self.assertTrue(weigh_writes(3000.0, 900.0)[0])
+        self.assertFalse(weigh_writes(300.0, 900.0)[0])
+        self.assertEqual((since(10, 4), since(3, 10), since(5, None)), (6, 3, 5))
 
     def test_the_bigger_index_must_earn_its_place(self):
         def result(number, sql, after_ms):
