@@ -35,11 +35,12 @@ SELECT * FROM hybriddb.events ORDER BY id DESC;
 |---|---|
 | 0 | A note, with no statement to run |
 | 1 | Easily undone |
-| 2 | Adds or removes a structure |
+| 2 | Adds or removes a structure, or blocks writes while it runs |
 | 3 | Reshapes existing data |
 | 4 | Can lose data, or not recognised |
 
 The level is computed by code from the statement. The model cannot set it.
+It comes from reading the text, so treat it as an early warning, not a guarantee.
 
 ## What leaves your machine
 

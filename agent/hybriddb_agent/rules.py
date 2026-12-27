@@ -28,17 +28,31 @@ def classify_risk(sql: str | None) -> int:
     return max((_classify_one(" ".join(s.lower().split())) for s in statements), default=0)
 
 
+def _outside_brackets(s: str) -> str:
+    """Drop bracketed text, so the commas that remain separate whole actions."""
+    previous = None
+    while previous != s:
+        previous, s = s, re.sub(r"\([^()]*\)", "", s)
+    return s
+
+
 def _classify_one(s: str) -> int:
     if "--" in s or "/*" in s:
         return 4
     if re.match(r"(vacuum \(analyze\)|vacuum analyze|analyze)\b", s):
         return 1
-    if re.match(r"create index\b", s):
+    if re.match(r"create index concurrently\b", s):
         return 1
-    if re.match(r"(create unique index|create materialized view|create view|create table|drop index)\b", s):
-        return 4 if re.search(r"\bcascade\b", s) else 2
+    if re.search(r"\bcascade\b", s):
+        return 4
+    # A plain CREATE INDEX blocks writes while it builds.
+    if re.match(r"(create index|create unique index|create materialized view|create view|create table|drop index)\b", s):
+        return 2
+    # Adding one column is the only table change known to be safe. SET UNLOGGED, for one, can lose every row.
     if re.match(r"alter table\b", s):
-        return 4 if re.search(r"\b(drop|type|truncate)\b", s) else 3
+        outer = _outside_brackets(s)
+        adds_column = re.match(r"alter table (if exists )?(only )?[\w.\"]+ add column\b", outer)
+        return 3 if adds_column and "," not in outer else 4
     return 4
 
 

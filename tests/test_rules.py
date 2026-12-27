@@ -23,6 +23,15 @@ class RiskTests(unittest.TestCase):
                     "ALTER TABLE t DROP COLUMN a", "alter table t alter column a type int"):
             self.assertEqual(classify_risk(sql), 4, sql)
 
+    def test_other_table_changes_are_level_4(self):
+        for sql in ("ALTER TABLE shop.orders SET UNLOGGED", "ALTER TABLE t DISABLE TRIGGER ALL",
+                    "ALTER TABLE t ADD COLUMN a int, SET UNLOGGED"):
+            self.assertEqual(classify_risk(sql), 4, sql)
+        self.assertEqual(classify_risk("ALTER TABLE t ADD COLUMN a numeric(10,2)"), 3)
+
+    def test_an_index_build_that_blocks_writes_is_not_level_1(self):
+        self.assertEqual(classify_risk("CREATE INDEX i ON t (a)"), 2)
+
     def test_a_safe_statement_cannot_hide_a_dangerous_one(self):
         self.assertEqual(classify_risk("ANALYZE t; DROP TABLE t"), 4)
         self.assertEqual(classify_risk("-- create index\nDROP TABLE t"), 4)
