@@ -1,9 +1,10 @@
 import unittest
 
 from hybriddb_agent.collector import redact
+from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
-from hybriddb_agent.rules import check, classify_risk
+from hybriddb_agent.rules import Advice, check, classify_risk
 from hybriddb_rehearser.logic import bind_columns, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
@@ -128,6 +129,37 @@ class RehearsalTests(unittest.TestCase):
         small, big = result(1, "CREATE INDEX ON t (a)", 5.0), result(2, "CREATE INDEX ON t (a, b)", 0.5)
         drop_redundant([big, small])
         self.assertEqual((small["verdict"], big["verdict"]), ("redundant", "verified"))
+
+
+class AdviceLifecycleTests(unittest.TestCase):
+    TABLES = {("shop", "orders")}
+
+    def test_the_same_action_is_one_entry(self):
+        a = canonical(Advice("missing_index", "orders", "x", "y", "CREATE INDEX a ON shop.orders (customer_id);"))
+        b = canonical(Advice("index_needed", "shop.orders", "p", "q",
+                             "create index concurrently b on shop.orders(customer_id)"))
+        self.assertEqual((a.kind, a.target, a.suggested_sql), (b.kind, b.target, b.suggested_sql))
+        self.assertEqual(a.risk, 1)
+
+    def test_other_suggestions_are_left_as_they_are(self):
+        advice = Advice("k", "t", "x", "y", "DROP TABLE t")
+        self.assertEqual(canonical(advice), advice)
+
+    def test_unmatched_suggestions_do_not_pile_up(self):
+        rows = [{"id": 1, "kind": "k", "target": "t", "suggested_sql": None},
+                {"id": 2, "kind": "k", "target": "u", "suggested_sql": "VACUUM shop.orders"},
+                {"id": 3, "kind": "index", "target": "v", "suggested_sql": "CREATE INDEX ON shop.orders (id)"}]
+        self.assertEqual(not_repeated(rows, [Advice("k", "t", "x", "y")]), [2])
+
+    def test_advice_closes_only_for_a_reason(self):
+        sql = "CREATE INDEX ON shop.orders (customer_id)"
+        longer = "CREATE INDEX i ON shop.orders USING btree (customer_id, total)"
+        self.assertIsNone(reason_to_close(sql, self.TABLES, [], 1, 7))
+        self.assertIn("index", reason_to_close(sql, self.TABLES, [longer], 1, 7))
+        self.assertIn("gone", reason_to_close(sql, set(), [], 1, 7))
+        self.assertIn("7 days", reason_to_close(sql, self.TABLES, [], 8, 7))
+        other = "CREATE INDEX i ON shop.orders USING btree (total, customer_id)"
+        self.assertIsNone(reason_to_close(sql, self.TABLES, [other], 1, 7))
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ jobs:
         run: |
           sql() { docker compose exec -T -u postgres db psql -d hybriddb -At -v ON_ERROR_STOP=1 -c "$1"; }
           sql "INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
-               VALUES ('model', 'ci', 'shop.orders', 'ci', 'ci', 'CREATE INDEX ON shop.orders (customer_id)', 2)"
+               VALUES ('model', 'index', 'shop.orders(customer_id)', 'ci', 'ci', 'CREATE INDEX ON shop.orders (customer_id)', 2)"
           make rehearse
           test "$(sql "SELECT verdict FROM hybriddb.open_advice WHERE title = 'ci'")" = verified
       - if: failure()

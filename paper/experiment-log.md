@@ -34,6 +34,17 @@ One entry per run. Keep failed runs.
   inserts +171% (one timing).
 - Conclusion: passed. A verdict said nothing about whether a smaller index would do, and ignored write cost.
 
+## 2026-12-28: write cost in the container
+
+- Commit: 3883f57
+- Question: does the verdict separate a useful index from one that costs more than it saves?
+- Pass condition: the index on the busy-writing table is rejected.
+- Setup: PostgreSQL 18 image; 200,000 rows read 1,000 times; 500,000 rows read 10 times.
+- Runs and results: one run. `shop.orders(customer_id)` verified: reads save 5958 ms, writes add 189 ms.
+  `logs.events(device)` rejected: reads save 138 ms, writes add 607 ms.
+- Conclusion: passed. A second suggestion, with `INCLUDE (total)`, disappeared before rehearsal because the model
+  did not repeat it. The smaller-index step was therefore not exercised.
+
 ## YYYY-MM-DD: name
 
 - Commit:

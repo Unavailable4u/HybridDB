@@ -18,7 +18,7 @@ SELECT s.relid::bigint AS relid, s.schemaname AS schema, s.relname AS name,
 INDEXES = """
 SELECT s.schemaname AS schema, s.relname AS table, s.indexrelname AS name,
        s.idx_scan, pg_relation_size(s.indexrelid) AS bytes,
-       i.indisunique AS is_unique, pg_get_indexdef(s.indexrelid) AS definition
+       i.indisunique AS is_unique, i.indisvalid AS is_valid, pg_get_indexdef(s.indexrelid) AS definition
   FROM pg_stat_user_indexes s
   JOIN pg_index i ON i.indexrelid = s.indexrelid
  WHERE s.schemaname <> 'hybriddb'

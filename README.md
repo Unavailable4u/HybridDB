@@ -31,6 +31,14 @@ SELECT hybriddb.dismiss(1);
 SELECT * FROM hybriddb.events ORDER BY id DESC;
 ```
 
+## How long advice stays
+
+A model suggestion for a plain index or `ANALYZE` stays open until one of these happens: you dismiss it, the
+table is gone, an index already does the job, or the model has not repeated it for `HYBRIDDB_ADVICE_DAYS`
+(default 7). It is one entry however the model words it, and its statement is rebuilt by code.
+
+Other suggestions cannot be matched by code, so they stay only while the model keeps repeating them.
+
 ## Rehearsal
 
 `make rehearse` takes a physical copy of the database inside the container, replays your recorded queries
