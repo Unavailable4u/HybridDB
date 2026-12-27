@@ -1,0 +1,134 @@
+"""The decisions, with no database needed."""
+import re
+from dataclasses import dataclass
+
+from hybriddb_agent.rules import quote_ident
+
+_IDENT = r'(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")+")'
+_TABLE = rf'(?:(?P<schema>{_IDENT})\.)?(?P<table>{_IDENT})'
+_INDEX = re.compile(
+    rf"\s*create\s+index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?(?:{_IDENT}\s+)?"
+    rf"on\s+(?:only\s+)?{_TABLE}\s*(?:using\s+btree\s*)?\((?P<columns>[^()]*)\)"
+    rf"\s*(?:include\s*\((?P<include>[^()]*)\))?\s*;?\s*", re.IGNORECASE)
+_ANALYZE = re.compile(rf"\s*analyze\s+{_TABLE}\s*;?\s*", re.IGNORECASE)
+_COLUMN = re.compile(
+    rf"\s*(?P<name>{_IDENT})(?P<order>(?:\s+(?:asc|desc))?(?:\s+nulls\s+(?:first|last))?)\s*", re.IGNORECASE)
+
+MIN_GAIN = 0.20          # verified means at least this much faster
+MIN_SAVED_MS = 0.1       # and at least this much per call, so timer noise does not count
+MAX_SLOWDOWN = 1.20      # no single query may get slower than this
+
+
+def _name(identifier: str) -> str:
+    if identifier.startswith('"'):
+        return identifier[1:-1].replace('""', '"')
+    return identifier.lower()
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str                                   # "index" or "analyze"
+    schema: str
+    table: str
+    columns: tuple[tuple[str, str], ...] = ()   # (name, ordering)
+    include: tuple[str, ...] = ()
+
+    @property
+    def key_names(self) -> list[str]:
+        return [name for name, _ in self.columns]
+
+    @property
+    def all_names(self) -> list[str]:
+        return self.key_names + list(self.include)
+
+    def sql(self, index_name: str) -> str:
+        """Built from the parsed parts. The suggested text itself is never run."""
+        table = f"{quote_ident(self.schema)}.{quote_ident(self.table)}"
+        if self.kind == "analyze":
+            return f"ANALYZE {table}"
+        columns = ", ".join(quote_ident(name) + order for name, order in self.columns)
+        include = ""
+        if self.include:
+            include = f" INCLUDE ({', '.join(quote_ident(name) for name in self.include)})"
+        return f"CREATE INDEX {quote_ident(index_name)} ON {table} ({columns}){include}"
+
+
+def _columns(text: str) -> list[tuple[str, str]] | None:
+    result = []
+    for part in text.split(","):
+        match = _COLUMN.fullmatch(part)
+        if not match:
+            return None
+        order = " ".join(match["order"].upper().split())
+        result.append((_name(match["name"]), f" {order}" if order else ""))
+    return result
+
+
+def parse(sql: str) -> Action | None:
+    """Return the action if it is one the rehearser knows, otherwise None."""
+    match = _ANALYZE.fullmatch(sql or "")
+    if match:
+        return Action("analyze", _name(match["schema"] or "public"), _name(match["table"]))
+    match = _INDEX.fullmatch(sql or "")
+    if not match:
+        return None
+    columns = _columns(match["columns"])
+    include = _columns(match["include"]) if match["include"] is not None else []
+    if columns is None or include is None or any(order for _, order in include):
+        return None
+    return Action("index", _name(match["schema"] or "public"), _name(match["table"]),
+                  tuple(columns), tuple(name for name, _ in include))
+
+
+def bind_columns(query: str, schema: str, table: str) -> list[str] | None:
+    """For a one-table SELECT, the column behind each $n. None if the query cannot be replayed."""
+    q = " ".join(query.split()).rstrip("; ")
+    if ";" in q or not re.match(r"select\b", q, re.IGNORECASE):
+        return None
+    if len(re.findall(r"\b(?:from|join)\b", q, re.IGNORECASE)) != 1:
+        return None
+    name = rf'(?:"?{re.escape(schema)}"?\.)?"?{re.escape(table)}"?'
+    if not re.search(rf'\bfrom {name}(?![\w."$])(?! ?(?:(?:as )?\w+ ?)?,)', q, re.IGNORECASE):
+        return None
+    numbers = sorted({int(n) for n in re.findall(r"\$(\d+)", q)})
+    if numbers != list(range(1, len(numbers) + 1)):
+        return None
+    columns = []
+    for n in numbers:
+        match = re.search(rf"(?<![\w$.])(?:\w+\.)?(\w+) ?= ?\${n}(?!\d)", q)
+        if not match:
+            return None
+        columns.append(match[1].lower())
+    return columns
+
+
+def judge(before: list[float], after: list[float], calls: list[int]) -> tuple[str, str, float]:
+    """Compare median times per query, weighted by how often each query runs."""
+    total_before = sum(t * c for t, c in zip(before, calls))
+    total_after = sum(t * c for t, c in zip(after, calls))
+    ratio = total_after / total_before if total_before else 1.0
+    summary = f"{total_before / sum(calls):.3f} ms to {total_after / sum(calls):.3f} ms per call"
+    if any(a > b * MAX_SLOWDOWN and a - b > 0.5 for b, a in zip(before, after)):
+        return "rejected", f"a query got slower; average {summary}", ratio
+    saved = (total_before - total_after) / sum(calls)
+    if ratio <= 1 - MIN_GAIN and saved >= MIN_SAVED_MS:
+        return "verified", summary, ratio
+    return "rejected", f"no clear gain: {summary}", ratio
+
+
+def drop_redundant(results: list[dict]) -> None:
+    """Of two verified indexes where one covers the other, keep the bigger only if it is clearly faster."""
+    verified = [r for r in results if r["verdict"] == "verified" and r["action"].kind == "index"]
+    verified.sort(key=lambda r: len(r["action"].all_names))
+    for i, small in enumerate(verified):
+        for big in verified[i + 1:]:
+            s, b = small["action"], big["action"]
+            if small["verdict"] != "verified" or big["verdict"] != "verified":
+                continue
+            if (s.schema, s.table) != (b.schema, b.table) or b.all_names[:len(s.key_names)] != s.key_names:
+                continue
+            faster = (big["after_ms"] < small["after_ms"] * (1 - MIN_GAIN)
+                      and small["after_ms"] - big["after_ms"] >= MIN_SAVED_MS)
+            loser, winner = (small, big) if faster else (big, small)
+            loser["verdict"] = "redundant"
+            loser["summary"] = f"advice {winner['advice_id']} does the same job; {loser['summary']}"

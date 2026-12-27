@@ -3,7 +3,7 @@
 PostgreSQL with a built-in agent that watches the database and advises how to improve it.
 The goal is a database that can safely maintain and reshape itself.
 
-**Today (stage 1) it observes and advises. It does not change anything.**
+**Today it observes, advises and tries suggestions on a copy. It does not change your database's structure or data.**
 
 ## Quick start
 
@@ -14,7 +14,8 @@ make setup          # creates .env with a random database password
 nano .env           # paste your key after LLM_API_KEY=  (optional)
 make up             # builds the image and starts the database
 make demo           # creates a slow table and lets the agent find it
-make advice         # shows open advice
+make rehearse       # tries each suggestion on a temporary copy
+make advice         # shows open advice and verdicts
 ```
 
 Connect your app to `postgresql://postgres:<POSTGRES_PASSWORD>@localhost:5433/hybriddb`.
@@ -23,11 +24,33 @@ Connect your app to `postgresql://postgres:<POSTGRES_PASSWORD>@localhost:5433/hy
 
 ```sql
 SELECT * FROM hybriddb.status;
-SELECT * FROM hybriddb.advice WHERE status = 'open' ORDER BY risk;
+SELECT * FROM hybriddb.open_advice ORDER BY risk;
 SELECT hybriddb.observe_now();
 SELECT hybriddb.dismiss(1);
 SELECT * FROM hybriddb.events ORDER BY id DESC;
 ```
+
+## Rehearsal
+
+`make rehearse` takes a physical copy of the database inside the container, replays your recorded queries
+before and after each suggestion, and deletes the copy.
+
+| Verdict | Meaning |
+|---|---|
+| verified | At least 20% and 0.1 ms per call faster, with no query clearly slower |
+| rejected | No clear gain, or a query got slower |
+| redundant | Another verified index does the same job |
+| not_tested | Not an allowed action, or no query could be replayed |
+
+Know its limits:
+
+- Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
+- Only one-table `SELECT`s with `=` filters are replayed, with values sampled from the table, not your real traffic.
+- Insert cost is a rough figure and does not change the verdict.
+- Making the copy reads the whole database, so run it at a quiet time. It needs free disk of about 1.5 times the size.
+- Functions called by your queries run again in the copy, including any that reach outside the database.
+
+The rehearser reads your data, so it is a separate program that never talks to the model.
 
 ## Risk levels
 
@@ -52,7 +75,7 @@ Names themselves can be sensitive, so check this is acceptable before using real
 
 - Watches one database, `hybriddb`.
 - Snapshots are never pruned.
-- Model advice is unverified. Test it on a copy before running it.
+- A verdict covers only the queries that were replayed. Read the statement before running it.
 - `hybriddb.events` blocks edits, but a superuser can get round that.
 - The first-time setup runs only on an empty volume. `make reset` deletes all data and starts again.
 
@@ -60,7 +83,7 @@ Names themselves can be sensitive, so check this is acceptable before using real
 
 | Path | Contents |
 |---|---|
-| `agent/` | The agent: collector, rules, model client |
+| `agent/` | The agent (collector, rules, model client) and the rehearser |
 | `extension/` | The `hybriddb` PostgreSQL extension |
 | `docker/` | Image, start script, first-time setup |
 | `demo/`, `failure_lab/` | Scenarios that try to break it |

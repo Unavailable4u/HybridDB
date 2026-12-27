@@ -25,12 +25,22 @@ flowchart LR
 The agent ships inside the database image and starts with it, but runs as its own unprivileged process.
 A hung or crashed model call therefore cannot take the database down.
 
+## Who can see what
+
+| Part | Reads your rows | Talks to the model | Runs suggested changes |
+|---|---|---|---|
+| Agent | No | Yes | No |
+| Rehearser | Yes | No | Only in the copy, rebuilt from parsed parts |
+
+The rehearser runs each replayed query as the role that first ran it, so a query cannot gain rights in the copy.
+The copy is made with `pg_basebackup`, because `CREATE DATABASE ... TEMPLATE` refuses a database in use.
+
 ## Stages
 
 | Stage | The agent can | Needed before moving on |
 |---|---|---|
-| 1. Advise (now) | Observe, record, suggest | Advice judged correct on several workloads |
-| 2. Rehearse | Try a change on a full clone with replayed traffic | Bad changes reliably rejected |
+| 1. Advise (built) | Observe, record, suggest | Advice judged correct on several workloads |
+| 2. Rehearse (first version) | Try a change on a full clone with replayed traffic | Bad changes reliably rejected |
 | 3. Apply | Run level 1 and 2 changes, with automatic rollback | Rollback tested under load |
 | 4. Reshape | Level 3 changes, moved over in stages (expand and contract) | Old and new proven to give the same results |
 
@@ -38,7 +48,7 @@ Level 4 always needs a person.
 
 ## Open questions
 
-- How to replay real traffic when stored query shapes have no parameter values.
+- How to replay real traffic. Sampled values work only for simple equality filters.
 - How to show two schemas give the same answers, beyond testing.
 - How to keep a clone in step with a database that is still being written to.
 - Whether the agent should later become a PostgreSQL background worker.

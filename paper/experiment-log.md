@@ -13,6 +13,17 @@ One entry per run. Keep failed runs.
 - Conclusion: passed. Faults found: `SET UNLOGGED` graded too low, plain `CREATE INDEX` graded level 1,
   overlapping proposals not merged (still open).
 
+## 2026-12-27: second run, after the risk fix
+
+- Commit: 4ed8d09
+- Question: what changes in the model's proposals on the same scenario?
+- Pass condition: the table is reported.
+- Setup: as the first run, same database volume.
+- Runs and results: one run. Both index proposals now used `CONCURRENTLY`. `SET UNLOGGED` was not proposed, so
+  the new grading was not exercised by the model. A new proposal, `ANALYZE`, repeats what the demo had already done.
+  The two overlapping indexes were proposed again.
+- Conclusion: passed. Proposals differ between runs, so results need repeated runs.
+
 ## YYYY-MM-DD: name
 
 - Commit:

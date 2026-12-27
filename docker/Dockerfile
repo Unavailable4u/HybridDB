@@ -8,6 +8,7 @@ RUN apt-get update \
 
 COPY extension/ /usr/share/postgresql/${PG_MAJOR}/extension/
 COPY agent/hybriddb_agent /opt/hybriddb/hybriddb_agent
+COPY agent/hybriddb_rehearser /opt/hybriddb/hybriddb_rehearser
 COPY docker/entrypoint.sh /usr/local/bin/hybriddb-entrypoint.sh
 COPY docker/init/ /docker-entrypoint-initdb.d/
 RUN chmod 755 /usr/local/bin/hybriddb-entrypoint.sh

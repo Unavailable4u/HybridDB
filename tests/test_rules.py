@@ -3,6 +3,7 @@ import unittest
 from hybriddb_agent.collector import redact
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import check, classify_risk
+from hybriddb_rehearser.logic import bind_columns, drop_redundant, judge, parse as parse_action
 
 
 def table(**changes):
@@ -67,6 +68,44 @@ class PrivacyAndModelTests(unittest.TestCase):
         reply = ('[{"kind":"k","target":"t","title":"x","reason":"y",'
                  '"suggested_sql":"DROP TABLE t","risk":1}]')
         self.assertEqual(parse(reply)[0].risk, 4)
+
+
+class RehearsalTests(unittest.TestCase):
+    QUERY = "SELECT count(*), sum(total) FROM shop.orders WHERE customer_id = $1"
+
+    def test_only_known_actions_are_run(self):
+        action = parse_action("CREATE INDEX CONCURRENTLY i ON shop.orders (customer_id, total)")
+        self.assertEqual(action.sql("t"), 'CREATE INDEX "t" ON "shop"."orders" ("customer_id", "total")')
+        self.assertEqual(parse_action("ANALYZE shop.orders;").kind, "analyze")
+        for text in ("DROP TABLE shop.orders", "ALTER TABLE shop.orders SET UNLOGGED",
+                     "CREATE INDEX ON shop.orders (lower(name))", "ANALYZE shop.orders; DROP TABLE shop.orders",
+                     "CREATE INDEX ON shop.orders (id) WHERE total > 0"):
+            self.assertIsNone(parse_action(text), text)
+
+    def test_which_queries_can_be_replayed(self):
+        self.assertEqual(bind_columns(self.QUERY, "shop", "orders"), ["customer_id"])
+        for query in ("SELECT * FROM shop.orders WHERE total > $1", "SELECT * FROM shop.orders, t WHERE id = $1",
+                      "SELECT * FROM shop.orders o, t WHERE o.id = $1", "SELECT * FROM shop.orders_old WHERE id = $1",
+                      "DELETE FROM shop.orders WHERE id = $1"):
+            self.assertIsNone(bind_columns(query, "shop", "orders"), query)
+
+    def test_verdicts(self):
+        self.assertEqual(judge([10.0], [0.5], [60])[0], "verified")
+        self.assertEqual(judge([10.0], [9.5], [60])[0], "rejected")
+        self.assertEqual(judge([0.02], [0.01], [60])[0], "rejected")        # noise
+        self.assertEqual(judge([10.0, 1.0], [1.0, 5.0], [60, 1])[0], "rejected")
+
+    def test_the_bigger_index_must_earn_its_place(self):
+        def result(number, sql, after_ms):
+            return {"advice_id": number, "action": parse_action(sql), "verdict": "verified",
+                    "after_ms": after_ms, "summary": ""}
+        small = result(1, "CREATE INDEX ON t (a)", 0.043)
+        big = result(2, "CREATE INDEX ON t (a, b)", 0.030)      # 30% faster, but by too little to matter
+        drop_redundant([small, big])
+        self.assertEqual((small["verdict"], big["verdict"]), ("verified", "redundant"))
+        small, big = result(1, "CREATE INDEX ON t (a)", 5.0), result(2, "CREATE INDEX ON t (a, b)", 0.5)
+        drop_redundant([big, small])
+        self.assertEqual((small["verdict"], big["verdict"]), ("redundant", "verified"))
 
 
 if __name__ == "__main__":

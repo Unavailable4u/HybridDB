@@ -32,7 +32,7 @@ SELECT query, calls, round(total_exec_time::numeric, 2)::float AS total_ms,
  WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
    AND userid <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
    AND query ~* '^\\s*(select|insert|update|delete|with)\\y'
-   AND query !~* '(pg_catalog|pg_stat|information_schema|hybriddb)'
+   AND query !~* '(\\ypg_|information_schema|hybriddb)'
  ORDER BY total_exec_time DESC
  LIMIT 15
 """
