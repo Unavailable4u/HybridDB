@@ -1,0 +1,27 @@
+services:
+  db:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: hybriddb:dev
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "make setup" first}
+      POSTGRES_DB: hybriddb
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      HYBRIDDB_INTERVAL_S: ${HYBRIDDB_INTERVAL_S:-}
+      HYBRIDDB_LLM_INTERVAL_S: ${HYBRIDDB_LLM_INTERVAL_S:-}
+      HYBRIDDB_UNUSED_INDEX_DAYS: ${HYBRIDDB_UNUSED_INDEX_DAYS:-}
+    ports:
+      - "127.0.0.1:${HYBRIDDB_PORT:-5433}:5432"
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "hybriddb"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  data:

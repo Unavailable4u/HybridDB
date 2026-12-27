@@ -1,0 +1,18 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+      - run: make setup
+      - run: make up
+      - run: make demo
+      - name: Advice was produced
+        run: |
+          count=$(docker compose exec -T -u postgres db psql -d hybriddb -At \
+            -c "SELECT count(*) FROM hybriddb.advice WHERE status = 'open'")
+          test "$count" -ge 1
+      - if: failure()
+        run: docker compose logs db

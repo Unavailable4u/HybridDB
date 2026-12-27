@@ -1,0 +1,5 @@
+comment = 'HybridDB: observations, advice and history for the built-in agent'
+default_version = '0.1'
+schema = 'hybriddb'
+relocatable = false
+requires = 'pg_stat_statements'

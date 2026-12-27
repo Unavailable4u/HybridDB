@@ -1,0 +1,64 @@
+import unittest
+
+from hybriddb_agent.collector import redact
+from hybriddb_agent.model import parse
+from hybriddb_agent.rules import check, classify_risk
+
+
+def table(**changes):
+    row = dict(schema="shop", name="orders", seq_scan=0, seq_tup_read=0, idx_scan=0,
+               n_live_tup=200_000, n_dead_tup=0, bytes=1, columns=["id bigint"])
+    return {**row, **changes}
+
+
+class RiskTests(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual(classify_risk(None), 0)
+        self.assertEqual(classify_risk("CREATE INDEX CONCURRENTLY i ON t (a)"), 1)
+        self.assertEqual(classify_risk("DROP INDEX CONCURRENTLY i"), 2)
+        self.assertEqual(classify_risk("ALTER TABLE t ADD COLUMN a int"), 3)
+
+    def test_data_loss_is_level_4(self):
+        for sql in ("DROP TABLE t", "TRUNCATE t", "DELETE FROM t",
+                    "ALTER TABLE t DROP COLUMN a", "alter table t alter column a type int"):
+            self.assertEqual(classify_risk(sql), 4, sql)
+
+    def test_a_safe_statement_cannot_hide_a_dangerous_one(self):
+        self.assertEqual(classify_risk("ANALYZE t; DROP TABLE t"), 4)
+        self.assertEqual(classify_risk("-- create index\nDROP TABLE t"), 4)
+
+
+class RuleTests(unittest.TestCase):
+    def test_full_table_reads(self):
+        seen = {"tables": [table(seq_scan=60, seq_tup_read=12_000_000)], "indexes": []}
+        self.assertEqual([a.kind for a in check(seen, 0, 7)], ["full_table_reads"])
+
+    def test_small_table_is_ignored(self):
+        seen = {"tables": [table(seq_scan=500, seq_tup_read=50_000)], "indexes": []}
+        self.assertEqual(check(seen, 0, 7), [])
+
+    def test_unused_index_needs_history(self):
+        index = dict(schema="shop", table="orders", name="i", idx_scan=0, bytes=10 ** 8,
+                     is_unique=False, definition="")
+        seen = {"tables": [], "indexes": [index]}
+        self.assertEqual(check(seen, 1, 7), [])
+        self.assertEqual(check(seen, 8, 7)[0].risk, 2)
+
+
+class PrivacyAndModelTests(unittest.TestCase):
+    def test_literals_and_comments_are_removed(self):
+        out = redact("SELECT * FROM u WHERE email = 'a@b.com' -- call 017\n AND x = $$secret$$")
+        for secret in ("a@b.com", "017", "secret"):
+            self.assertNotIn(secret, out)
+
+    def test_a_quote_in_a_comment_does_not_expose_a_literal(self):
+        self.assertNotIn("hunter2", redact("SELECT 1 -- don't\n WHERE p = 'hunter2'"))
+
+    def test_model_cannot_set_its_own_risk(self):
+        reply = ('[{"kind":"k","target":"t","title":"x","reason":"y",'
+                 '"suggested_sql":"DROP TABLE t","risk":1}]')
+        self.assertEqual(parse(reply)[0].risk, 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

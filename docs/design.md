@@ -1,0 +1,44 @@
+# Design
+
+## Principles
+
+1. Build on PostgreSQL, not a new engine.
+2. The model proposes. Ordinary code decides and executes.
+3. The agent is never the safety boundary. Database permissions are.
+4. Rules first. Call a model only where rules cannot answer.
+5. A crisis gets small reversible actions. Redesign happens afterwards.
+6. Old queries must keep returning the same answers after any redesign.
+
+## Shape
+
+```mermaid
+flowchart LR
+    app([Your app]) --> pg
+    subgraph container [HybridDB container]
+      pg[(PostgreSQL + hybriddb extension)]
+      agent[Agent process]
+      agent -->|statistics only| pg
+    end
+    agent -->|optional| model[[Model provider]]
+```
+
+The agent ships inside the database image and starts with it, but runs as its own unprivileged process.
+A hung or crashed model call therefore cannot take the database down.
+
+## Stages
+
+| Stage | The agent can | Needed before moving on |
+|---|---|---|
+| 1. Advise (now) | Observe, record, suggest | Advice judged correct on several workloads |
+| 2. Rehearse | Try a change on a full clone with replayed traffic | Bad changes reliably rejected |
+| 3. Apply | Run level 1 and 2 changes, with automatic rollback | Rollback tested under load |
+| 4. Reshape | Level 3 changes, moved over in stages (expand and contract) | Old and new proven to give the same results |
+
+Level 4 always needs a person.
+
+## Open questions
+
+- How to replay real traffic when stored query shapes have no parameter values.
+- How to show two schemas give the same answers, beyond testing.
+- How to keep a clone in step with a database that is still being written to.
+- Whether the agent should later become a PostgreSQL background worker.
