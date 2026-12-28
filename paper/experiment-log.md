@@ -150,9 +150,9 @@ One entry per run. Keep failed runs.
 - Conclusion: of the 16 runs with a clear truth, HybridDB got 12 right and kept no bad index. Its misses were
   reads_pause (3) and big_customer (1). The interval shows noise within one session only, not between sessions.
 
-## 2026-12-28: trying the other index after a failed one (not yet run)
+## 2026-12-28: trying the other index after a failed one
 
-- Commit:
+- Commit: 75e86eb
 - Question: does HybridDB still lose a good larger index to a smaller one that fails on live traffic?
 - Changes: after a removed index, the one rehearsal had set aside may be applied. The experiment's table is now
   vacuumed when filled, as a table in use would be. New case `covering`, written to exercise the change.
@@ -160,8 +160,24 @@ One entry per run. Keep failed runs.
   smaller one is removed, the suggested one is then kept and is right; rehearse only misses there. The other
   seven cases decide as before.
 - Setup: `make experiment`, 8 cases, 3 runs.
-- Runs and results:
-- Conclusion:
+- Runs and results: 24 case runs, none failed (`paper/results/20261228-174205.jsonl`). Right / kept bad / missed /
+  unclear: rehearse and watch 15/0/5/4, rehearse only 13/6/0/5, apply directly 14/6/0/4, do nothing 6/0/14/4.
+- Predictions, checked:
+  - In covering, all 3 runs went as predicted for HybridDB: the smaller index was removed, the suggested one was
+    then kept, and it was truly helpful (0.51 to 0.52).
+  - **Wrong:** "rehearse only misses there". The smaller index it keeps did help by the 10% rule in 2 runs
+    (0.88, 0.82) and was unclear in 1 (0.85), so rehearse only was not marked as missing anything.
+  - The other seven cases decided as before.
+- Misses: reads_pause (3) and big_customer (2).
+- Found while logging: the experiment calls a change helpful from 10% faster, but the live check keeps an index
+  only from 20%. The key-only index in big_customer truly gained 12% to 17%, so HybridDB would remove it even
+  with perfect live timing. Rescored after the run with a 20% line (not planned beforehand, so not a result):
+  rehearse and watch 19/0/3/2, rehearse only 10/11/0/3, apply directly 12/10/0/2, do nothing 10/0/12/2. The only
+  misses left are reads_pause.
+- Not explained: separately from the two lines, the live check saw at most a 4% gain in big_customer while the
+  experiment's own timing saw 12% to 17%. The cause is not known.
+- Conclusion: offering the other index fixes the case it was written for, which is not evidence that it helps
+  elsewhere. The two lines must be one number, or both reported, fixed before the next experiments.
 
 ## YYYY-MM-DD: name
 
