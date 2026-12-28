@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes experiment test reset
+.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes experiment probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -75,6 +75,10 @@ demo-writes:
 	$(PSQL) -q -o /dev/null < demo/02_write_heavy.sql
 	@sleep 2
 	$(MAKE) observe
+
+# Times one read with and without its index, with parallel workers on and off, in a throwaway database.
+probe:
+	docker compose exec -T -u postgres db psql -q -d postgres < failure_lab/parallel_probe.sql
 
 test:
 	PYTHONPATH=agent:failure_lab python3 -m unittest discover -s tests -v

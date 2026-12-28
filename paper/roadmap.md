@@ -14,7 +14,8 @@ get through, and which good ones are stopped by mistake?
 - [ ] Many more cases, including ones not written after seeing a failure
 - [ ] Standard benchmarks (for example TPC-H and the Join Order Benchmark); needs replay of queries with joins
 - [ ] At least three models of different strength
-- [x] Baseline: the planner's estimate alone (built; not yet run on PostgreSQL 18)
+- [x] Baseline: the planner's estimate alone
+- [ ] Explain, then fix, the live check's miss in `big_customer`
 - [ ] Baseline: an existing index tool
 - [ ] Measure what the real database pays before a wrong index is removed (time and write cost)
 - [ ] Repeat on a second machine

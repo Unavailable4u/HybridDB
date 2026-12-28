@@ -241,9 +241,9 @@ One entry per run. Keep failed runs.
   not a better decision but an earlier one, made away from the real database: without it, the index sat there
   through 150 s of watching while writes paid for it. One case, written for this question.
 
-## 2026-12-29: the planner's estimate as a baseline (not yet run)
+## 2026-12-29: the planner's estimate as a baseline
 
-- Commit:
+- Commit: e15eb34
 - Question: how far does the simplest common method get, going only by PostgreSQL's estimated query cost?
 - Changes: a sixth policy, "planner estimate". On the fresh database the experiment builds the suggested index,
   compares the estimated cost of 50 of the observed reads with and without it, and drops it. It keeps the index
@@ -254,6 +254,43 @@ One entry per run. Keep failed runs.
   reads_pause, where the live check is wrong.
 - Setup: `make experiment`, 9 cases, 3 runs.
 - One trial run in the container, after the predictions, to see that it runs. Not a result.
+- Runs and results: 27 case runs, none failed, no truth unclear at 10%
+  (`paper/results/20261229-023549.jsonl`). Right / kept bad / missed / unclear:
+
+  | Policy | "Helps" from 10% | "Helps" from 20% |
+  |---|---|---|
+  | do nothing | 12/0/15/0 | 8/0/13/6 |
+  | apply directly | 15/12/0/0 | 13/8/0/6 |
+  | planner estimate | 18/9/0/0 | 16/5/0/6 |
+  | rehearse only | 21/6/0/0 | 13/6/0/8 |
+  | apply and watch | 15/6/6/0 | 15/2/4/6 |
+  | rehearse and watch | 21/0/6/0 | 17/0/4/6 |
+
+- Predictions held: the planner estimate missed nothing and kept a useless index in write_heavy, write_steady and
+  reads_stop (3 runs each).
+- Against the planner, rehearsal gained the 6 write-heavy runs and lost the 3 common_only runs, where the planner
+  had the real value asked for and rehearsal only sampled ones.
+- At 10%, the live check added no right decision to rehearsal alone (21 each): it removed 6 useless indexes and 6
+  useful ones. At 20% it added 4.
+- The live check is wrong in big_customer. The index truly helped in 3 of 3 (0.74 to 0.80) and was removed in 3 of
+  3, once when the gain passed the system's own 20% line. The difference between the two lines does not explain
+  this.
+- Conclusion: in these cases, made to attack the checks, rehearsal and the live check fail in different places,
+  and the live check's two kinds of miss (reads_pause, big_customer) need fixing. The counts follow from which
+  cases were chosen and say nothing about how often each happens in real use.
+
+## 2026-12-29: why the live check misses in big_customer (not yet run on PostgreSQL 18)
+
+- Commit:
+- Question: does the live check see no gain because parallel workers hide the work the scan does?
+- Instrument: `make probe` builds the big_customer table in a throwaway database and times its read with and
+  without the index, with parallel workers allowed and not, back to back and 50 ms apart.
+- Seen first in the container (PostgreSQL 16, 2 processors), so not a prediction there. In 4 trials the scan used
+  1 worker and the index plan none. The index took 0.87 to 1.10 of the scan's time with workers allowed and 0.47 to
+  0.91 without. The timings are noisy.
+- Predictions for PostgreSQL 18 (written before the run): without the index the scan starts at least 1 worker and
+  with it none; at both pauses the index's share of the time is lower when workers are not allowed.
+- This would not explain why the experiment's own timing, with workers allowed, sees a gain the live check does not.
 - Runs and results:
 - Conclusion:
 
