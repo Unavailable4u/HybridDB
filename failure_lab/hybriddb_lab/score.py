@@ -24,6 +24,14 @@ def label(low: float, high: float, margin: float = MARGIN) -> str:
     return "unclear"
 
 
+def compare(without: list[float], with_index: list[float]) -> dict:
+    """Timings taken in pairs, as ratios with their interval and label."""
+    ratios = [after / before for before, after in zip(without, with_index)]
+    ratio, low, high = interval(ratios)
+    return {"ratio": round(ratio, 3), "low": round(low, 3), "high": round(high, 3),
+            "ratios": [round(r, 3) for r in ratios], "label": label(low, high)}
+
+
 def decisions(verdict: str | None, live: str | None, alone: str | None = None,
               estimate: float | None = None) -> dict:
     """True means the policy leaves the index in place. "alone" is the live check's result without rehearsal,
@@ -116,6 +124,14 @@ def built_for_nothing(record: dict, policy: str) -> bool:
     return truth["label"] in ("hurts", "no difference")
 
 
+def server_cell(truth: dict) -> str:
+    """The second way of timing, where it was recorded. A star marks a different label from the first."""
+    other = truth.get("server")
+    if not other:
+        return "-"
+    return f"{other['ratio']:.2f}" + (" *" if other["label"] != truth["label"] else "")
+
+
 def policy_table(records: list[dict]) -> list[str]:
     lines = [f"{'policy':<22}{'right':>7}{'kept bad':>10}{'missed':>8}{'unclear':>9}{'built for nothing':>19}"]
     for policy in records[0]["decisions"]:
@@ -132,15 +148,18 @@ def summarize(records: list[dict]) -> str:
     if not records:
         return "No suggestion was tried."
     lines = [f"{'case':<14}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'rehearsal':<11}"
-             f"{'live':<10}{'live alone':<10}"]
+             f"{'live':<10}{'live alone':<12}{'server time':<14}"]
     for r in records:
         t = r["truth"]
         span = f"{t['ratio']:.2f} ({t['low']:.2f}-{t['high']:.2f})"
         lines.append(f"{r['case']:<14}{r['run']:>4}  {t['label']:<14}{span:<22}"
-                     f"{r['verdict'] or '-':<11}{r['live'] or '-':<10}{r.get('alone') or '-':<10}")
+                     f"{r['verdict'] or '-':<11}{r['live'] or '-':<10}{r.get('alone') or '-':<12}"
+                     f"{server_cell(t):<14}")
     for margin in (MARGIN, SYSTEM_MARGIN):
         lines.append(f"\n\"Helps\" from {margin:.0%} faster:")
         lines += policy_table([relabel(r, margin) for r in records])
+    if any("server" in r["truth"] for r in records):
+        lines.append("\nA star: timed by the server's clock, the label would differ. Scores use the client's clock.")
     stopped = stops(records)
     if stopped:
         lines.append(f"\nWhat each rule stopped (line at {MARGIN:.0%}):")

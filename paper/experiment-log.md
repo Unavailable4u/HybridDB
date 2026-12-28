@@ -298,9 +298,9 @@ One entry per run. Keep failed runs.
   1.05 for one query on unchanged data, and each compares timings taken one block after another, as the live check
   does.
 
-## 2026-12-29: side by side or one after the other (not yet run on PostgreSQL 18)
+## 2026-12-29: side by side or one after the other
 
-- Commit:
+- Commit: cd72ab0
 - Question: does the index make this read faster when the two are timed side by side, and does the machine's speed
   move enough on its own to hide that from a before and after comparison?
 - Instrument: `make probe` now runs `failure_lab/pair_probe.sql`. It times the read in 100 pairs, one with the
@@ -309,6 +309,26 @@ One entry per run. Keep failed runs.
   both pauses. The slowest block takes more than 1.2 times as long as the fastest. If the first fails, the single
   read barely gains and the experiment's own timing is what needs checking.
 - One trial run in the container, after the predictions, to see that it runs. Not a result.
+- Runs and results: one run on PostgreSQL 18.7. Side by side the index took 0.86 of the time back to back and 0.90
+  at 50 ms apart. The slowest block took 1.10 times as long as the fastest.
+- Held: at most 0.90 side by side (the second only just). **Wrong:** more than 1.2 between blocks.
+- Conclusion: side by side, one read gains 10% to 14%. That is less than the 20% the system asks for, so removing
+  the index follows its own rule. **This withdraws "the live check is wrong in big_customer" above**, which rested
+  on the experiment's timing of 20% to 26%. In that run, the live check saw 12% and 14% twice, in line with side by
+  side, and once, when the read ran about twice as fast (14.5 ms against 29), saw it get 10% slower. Why the
+  experiment's timing of a batch sees more gain than a single read is not known. The speed moved little within
+  this minute, so this run does not show how it moves between experiment runs.
+
+## 2026-12-29: a second way of measuring the truth (not yet run)
+
+- Commit:
+- Question: does the truth near the lines depend on how the time is taken?
+- Change to the instrument, not the system: in each round the same batch is run again with `EXPLAIN ANALYZE`, and
+  the server's execution times are added up. Scores still use the first way, the client's clock around the batch.
+- Prediction (written before any run of this code, and held with little confidence): in big_customer the server's
+  figure is at least 0.05 nearer to 1 than the client's.
+- One trial run in the container, after the prediction, to see that it runs. Not a result.
+- Setup: `make experiment CASE=big_customer`, 3 runs.
 - Runs and results:
 - Conclusion:
 

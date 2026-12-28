@@ -3,8 +3,8 @@ import unittest
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, Mix
-from hybriddb_lab.score import (built_for_nothing, decisions, interval, judged, label, outcome, relabel,
-                               rule, stops)
+from hybriddb_lab.score import (built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
+                               rule, server_cell, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -261,6 +261,13 @@ class ExperimentTests(unittest.TestCase):
         refused = {"decisions": decisions("verified", "kept", "kept", 0.95), "truth": {"label": "hurts"}}
         self.assertFalse(built_for_nothing(refused, "planner estimate"))
         self.assertEqual(judged(refused, "planner estimate"), "right")
+
+    def test_two_ways_of_timing_are_set_side_by_side(self):
+        near = compare([100.0] * 11, [88.0] * 11)
+        self.assertEqual((near["ratio"], near["label"]), (0.88, "helps"))
+        self.assertEqual(server_cell({"label": "helps", "server": compare([100.0] * 11, [97.0] * 11)}), "0.97 *")
+        self.assertEqual(server_cell({"label": "helps", "server": near}), "0.88")
+        self.assertEqual(server_cell({"label": "helps"}), "-")
 
     def test_results_are_given_at_both_lines(self):
         record = {"truth": {"low": 0.82, "high": 0.88, "label": "helps"}}

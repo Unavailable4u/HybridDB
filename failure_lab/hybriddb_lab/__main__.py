@@ -162,6 +162,7 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
     rng = random.Random(2000 + run)
     batch = [statement(case.later, step, rng) for step in steps]
     times = {False: [], True: []}
+    server = {False: [], True: []}
     with connect(DATABASE) as conn:
         for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
                                 "WHERE indrelid = 'lab.t'::regclass AND NOT indisprimary").fetchall():
@@ -178,14 +179,22 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
                         conn.execute(query)
                     if round_number:              # the first round only warms the cache
                         times[indexed].append((time.perf_counter() - started) * 1000)
+                conn.execute("VACUUM ANALYZE lab.t")
+                if round_number:                  # the same batch, timed by the server this time
+                    server[indexed].append(server_time(conn, batch))
                 if indexed:
                     conn.execute("DROP INDEX lab.lab_truth")
-    ratios = [with_index / without for without, with_index in zip(times[False], times[True])]
-    ratio, low, high = score.interval(ratios)
     return {"without_ms": round(statistics.median(times[False]), 2),
             "with_ms": round(statistics.median(times[True]), 2),
-            "ratio": round(ratio, 3), "low": round(low, 3), "high": round(high, 3),
-            "ratios": [round(r, 3) for r in ratios], "label": score.label(low, high)}
+            **score.compare(times[False], times[True]),
+            "server": score.compare(server[False], server[True])}
+
+
+def server_time(conn, batch: list) -> float:
+    """The server's own execution times for the batch, added up. Rolled back like the other timing."""
+    with conn.transaction(force_rollback=True):
+        return sum(conn.execute(sql.SQL("EXPLAIN (ANALYZE, TIMING OFF, SUMMARY, FORMAT JSON) ") + query)
+                   .fetchone()["QUERY PLAN"][0]["Execution Time"] for query in batch)
 
 
 def planner_estimate(case: Case, run: int, action: logic.Action) -> float:

@@ -15,7 +15,7 @@ get through, and which good ones are stopped by mistake?
 - [ ] Standard benchmarks (for example TPC-H and the Join Order Benchmark); needs replay of queries with joins
 - [ ] At least three models of different strength
 - [x] Baseline: the planner's estimate alone
-- [ ] Explain, then fix, the live check's miss in `big_customer`
+- [ ] Settle how much the index helps in `big_customer`, where two ways of timing disagree
 - [ ] Baseline: an existing index tool
 - [ ] Measure what the real database pays before a wrong index is removed (time and write cost)
 - [ ] Repeat on a second machine
