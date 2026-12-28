@@ -72,12 +72,17 @@ def build(admin, case: Case, run: int) -> None:
         # A table that has been in use a while has been vacuumed; index-only scans depend on it.
         conn.execute("VACUUM ANALYZE lab.t")
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA lab TO {}").format(role))
-        conn.execute(sql.SQL("GRANT SELECT, INSERT ON lab.t TO {}").format(role))
+        conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON lab.t TO {}").format(role))
 
 
 def statement(mix: Mix, step: str, rng: random.Random) -> sql.Composable:
     if step == "read":
         return sql.SQL("SELECT count(*), sum(value) FROM lab.t WHERE key = {}").format(sql.Literal(mix.key(rng)))
+    if mix.in_place:
+        first = rng.randrange(1, ROWS - mix.write_rows)
+        return sql.SQL("UPDATE lab.t SET key = {}, value = (random() * 500)::numeric(10,2) "
+                       "WHERE id >= {} AND id < {}").format(
+            sql.Literal(mix.key(rng) or 1), sql.Literal(first), sql.Literal(first + mix.write_rows))
     return sql.SQL("INSERT INTO lab.t (key, value) SELECT {}, (random() * 500)::numeric(10,2) "
                    "FROM generate_series(1, {})").format(sql.Literal(mix.key(rng) or 1), sql.Literal(mix.write_rows))
 

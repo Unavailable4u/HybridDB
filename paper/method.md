@@ -63,11 +63,12 @@ rehearsal), and rehearse and watch. Scores are reported with the line at 10% and
 
 ## Limits of this method
 
-- Eight synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing
+- Nine synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing
   failures, to test the fixes.
 - The same project wrote the system, the cases and the measure of truth.
 - "Helps" starts at 10% in the evaluation's first table and at 20% in the system, so both are reported.
 - Traffic in rehearsal is made from sampled values, not recorded.
 - The live check has no statistical test, and other load can change its result.
 - Seconds of traffic stand in for a day when deciding that an index is unused.
+- A short watch can end before the live check has enough reads; the index then stays.
 - One model has been tried.

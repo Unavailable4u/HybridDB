@@ -181,7 +181,7 @@ One entry per run. Keep failed runs.
 
 ## 2026-12-29: each check on its own
 
-- Commit:
+- Commit: 11ecc41
 - Question: what does rehearsal add to the live check, and the live check to rehearsal?
 - Change to the experiment, not the system: a fifth policy, "apply and watch", which skips rehearsal. Where the
   suggested index was not the one watched first, a fresh database is built, rehearsal is marked as passed there,
@@ -193,6 +193,44 @@ One entry per run. Keep failed runs.
 - Added after one trial run in the container, so without a prediction: a count of indexes each policy built on
   the real database for no gain.
 - Setup: `make experiment`, 8 cases, 3 runs.
+- Runs and results: 24 case runs, none failed (`paper/results/20261229-012807.jsonl`). Right / kept bad / missed /
+  unclear / built for nothing:
+
+  | Policy | "Helps" from 10% | "Helps" from 20% |
+  |---|---|---|
+  | do nothing | 10/0/13/1/0 | 10/0/12/2/0 |
+  | apply directly | 13/10/0/1/10 | 12/10/0/2/10 |
+  | rehearse only | 14/7/0/3/7 | 10/11/0/3/11 |
+  | apply and watch | 16/3/4/1/10 | 18/1/3/2/10 |
+  | rehearse and watch | 19/0/4/1/7 | 19/0/3/2/11 |
+
+- Predictions held: apply and watch decided as rehearse and watch in every run outside write_heavy, and kept the
+  suggested index at the first try in covering.
+- What this does not show: in write_heavy the live check never judged. It saw 4 or 5 matching reads in 10
+  seconds and needs 50, so the index stayed. That rehearsal judges better than the live check is not shown.
+- Rehearsal can add a useless build: at the 20% line it built 11 against 10. In two covering runs it first built
+  the smaller index, which did little, before the suggested one.
+- The unused rule was right in reads_stop (3) and wrong in reads_pause (3). In seconds they look the same.
+- Differs from the session before, with the same timing code: write_heavy truly hurt in all 3 runs (1.14 to
+  1.24) where it had been unclear (1.09 to 1.11). The interval shows variation within a session only.
+- Not explained: in big_customer the live check saw reads get slower after the build (for example 14.2 to
+  15.7 ms) while the experiment's timing saw them 9% to 16% faster.
+- Conclusion: in these eight cases rehearsal changed a final result only in write_heavy, and there the live check
+  had not yet had its say.
+
+## 2026-12-29: does rehearsal still matter once the live check has enough traffic? (not yet run)
+
+- Commit:
+- Question: in a write-heavy case, does the live check alone reach the same decision when it watches long enough?
+- Changes: new case `write_steady`. write_heavy cannot answer this, as its inserts grow the table during a long
+  watch until the index starts to pay. In the new case the writes update rows in place. `WATCH=` sets the watch
+  time.
+- Predictions (written before any run of this code): the index truly hurts and rehearsal rejects it. Watching
+  for 10 s, the live check cannot judge and the index stays. Watching for 150 s, it removes the index because of
+  write cost, so apply and watch is then as right as rehearse and watch. If so, what rehearsal saves here is
+  building the index and carrying it while watching, not a better decision.
+- Setup: `make experiment CASE=write_steady`, then the same with `WATCH=150`. 3 runs each.
+- One trial run of each in the container, after the predictions, to see that they run. Not a result.
 - Runs and results:
 - Conclusion:
 

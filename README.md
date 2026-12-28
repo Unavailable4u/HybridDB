@@ -104,9 +104,10 @@ Know its limits:
 ## Experiments
 
 ```bash
-make experiment                      # eight hard cases, three runs each, with a fixed suggestion
+make experiment                      # nine hard cases, three runs each, with a fixed suggestion
 make experiment ASK_MODEL=1          # the same, with suggestions from your model
 make experiment MODEL=<model name>   # with another model from the same provider
+make experiment CASE=write_steady WATCH=150   # one case, watched for longer
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

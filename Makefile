@@ -54,12 +54,13 @@ traffic:
 	$(PSQL) -q -o /dev/null < demo/traffic.sql
 
 # Runs the hard cases and saves what happened. ASK_MODEL=1 tests your model's suggestions; MODEL= picks one.
+# CASE= runs one case; WATCH= sets how many seconds the applier watches (10).
 RUNS ?= 3
 experiment:
 	@mkdir -p paper/results
 	@out=paper/results/$$(date +%Y%m%d-%H%M%S).jsonl; \
 	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb \
-	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(if $(CASE),--case $(CASE)) > $$out; \
+	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(if $(CASE),--case $(CASE)) $(if $(WATCH),--watch $(WATCH)) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
 
 demo:
