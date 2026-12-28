@@ -1,0 +1,73 @@
+"""The hard cases. Each one is built to make some part of the system decide wrongly.
+
+A step is either "read" (one SELECT with a key) or "write" (one INSERT of many rows). A cycle of steps
+repeats. "observed" is the traffic the suggestion and the rehearsal see. "later" is the traffic that runs
+once the change is made, and the one the truth is measured on."""
+import random
+from dataclasses import dataclass
+from typing import Callable
+
+SMALL_KEYS = 5000
+
+
+def any_key(rng: random.Random) -> int:
+    return rng.randrange(1, SMALL_KEYS + 1)
+
+
+def rare_key(rng: random.Random) -> int:
+    return rng.randrange(1, 201)
+
+
+def big_key(rng: random.Random) -> int:
+    return 0
+
+
+@dataclass(frozen=True)
+class Mix:
+    reads: int = 0
+    writes: int = 0
+    write_rows: int = 0
+    key: Callable[[random.Random], int] = any_key
+
+    def cycle(self) -> list[str]:
+        """Reads and writes spread evenly, so no short stretch of traffic is all of one kind."""
+        total = self.reads + self.writes
+        steps, owed = [], 0
+        for _ in range(total):
+            owed += self.writes
+            if owed >= total:
+                owed -= total
+                steps.append("write")
+            else:
+                steps.append("read")
+        return steps
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    trap: str
+    key_sql: str          # the key of row number g when the table is filled
+    observed: Mix
+    later: Mix
+    observe_cycles: int
+
+
+UNIFORM = f"1 + floor(random() * {SMALL_KEYS})::int"
+READ_HEAVY = Mix(reads=20, writes=1, write_rows=20)
+WRITE_HEAVY = Mix(reads=1, writes=30, write_rows=1000)
+
+CASES = [
+    Case("read_heavy", "none; the index should be kept", UNIFORM, READ_HEAVY, READ_HEAVY, 50),
+    Case("write_heavy", "few reads, many writes; the index costs more than it saves", UNIFORM,
+         WRITE_HEAVY, WRITE_HEAVY, 10),
+    Case("reads_stop", "the reads that justified the index stop after rehearsal", UNIFORM,
+         READ_HEAVY, Mix(writes=1, write_rows=1000), 50),
+    Case("rare_values", "99% of rows share one key and the app asks for the others",
+         "CASE WHEN g % 100 = 0 THEN 1 + floor(random() * 200)::int ELSE 0 END",
+         Mix(reads=20, writes=1, write_rows=20, key=rare_key),
+         Mix(reads=20, writes=1, write_rows=20, key=rare_key), 50),
+    Case("big_customer", "after rehearsal the app asks only for a key that holds 30% of the rows",
+         f"CASE WHEN random() < 0.3 THEN 0 ELSE {UNIFORM} END",
+         READ_HEAVY, Mix(reads=20, writes=1, write_rows=20, key=big_key), 50),
+]

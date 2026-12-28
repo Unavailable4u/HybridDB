@@ -61,6 +61,30 @@ One entry per run. Keep failed runs.
 - Conclusion: the keep half passed. The removal half rests on the program's own report. One run, one easy
   workload; automatic removal was not exercised here.
 
+## 2026-12-28: hard cases, pilot on a development machine
+
+- Commit: the one that added the experiment runner
+- Purpose: build and debug the runner. Not a result: PostgreSQL 16, not the product's image.
+- Setup: 200,000 rows, fixed suggestion (index on `key`), 3 runs, 10 s watch windows.
+- Runs and results: 15 case runs. Right decisions: do nothing 9, apply directly 6, rehearse only 6,
+  rehearse and watch 9. HybridDB kept a useless or harmful index 3 times (reads_stop) and missed a helpful one
+  3 times (rare_values).
+- Notes: the cases were written by someone who knows how the system works, to make it fail. big_customer sits
+  near the 10% line (0.89 to 0.94 of the time without the index). The system keeps an index only for a 20% gain,
+  while the truth label counts 10%. Neither number was changed after seeing results.
+
+## 2026-12-28: hard cases in the container (not yet run)
+
+- Commit:
+- Question: where does HybridDB decide wrongly, and is it better than applying a suggestion unchecked?
+- Predictions (written before this run, after the pilot above):
+  read_heavy kept; write_heavy rejected at rehearsal; reads_stop left in place while harmful (a failure);
+  rare_values rejected although it helps (a failure); big_customer removed by the live check.
+- Scoring (fixed): right means the index stays exactly when it makes the later traffic at least 10% faster.
+- Setup: `make experiment`, PostgreSQL 18 image, fixed suggestion, 3 runs.
+- Runs and results:
+- Conclusion:
+
 ## YYYY-MM-DD: name
 
 - Commit:

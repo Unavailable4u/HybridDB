@@ -1,0 +1,280 @@
+"""Run with `make experiment`. Builds each hard case in its own database, runs the real rehearser and applier
+on it, then measures separately whether the index truly helped. Records go to stdout, one JSON object a line;
+progress and the summary go to stderr."""
+import argparse
+import json
+import os
+import random
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
+
+from hybriddb_agent import collector, model
+from hybriddb_agent.config import Config
+from hybriddb_agent.lifecycle import canonical
+from hybriddb_agent.rules import Advice
+from hybriddb_rehearser import logic
+
+from . import score
+from .cases import CASES, Case, Mix
+
+DATABASE = "hybriddb_lab"      # dropped and created again for every run
+ROLE = "lab_app"               # the pretend application
+MARK = "HybridDB experiment database"
+ROWS = 200_000
+ROUNDS = 5
+
+
+def say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def connect(database: str, role: str | None = None):
+    conn = psycopg.connect(dbname=database, host="/var/run/postgresql", autocommit=True, row_factory=dict_row,
+                           client_encoding="utf8", prepare_threshold=None)
+    if role:
+        conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
+    return conn
+
+
+def drop_database(admin) -> None:
+    row = admin.execute("SELECT shobj_description(oid, 'pg_database') AS note FROM pg_database WHERE datname = %s",
+                        (DATABASE,)).fetchone()
+    if row is None:
+        return
+    if row["note"] != MARK:
+        raise RuntimeError(f"a database called {DATABASE} exists and was not made by this program")
+    admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(DATABASE)))
+
+
+def build(admin, case: Case, run: int) -> None:
+    drop_database(admin)
+    name, role = sql.Identifier(DATABASE), sql.Identifier(ROLE)
+    admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
+    admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(name, sql.Literal(MARK)))
+    if not admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,)).fetchone():
+        # No password, so it cannot log in over the network. The copy used for rehearsal lets it in.
+        admin.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))
+    with connect(DATABASE) as conn:
+        conn.execute("CREATE EXTENSION hybriddb CASCADE")
+        conn.execute("CREATE SCHEMA lab")
+        conn.execute("CREATE TABLE lab.t (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key int NOT NULL, "
+                     "value numeric(10,2) NOT NULL, note text NOT NULL DEFAULT repeat('x', 50))")
+        conn.execute("SELECT setseed(%s)", (run / 1000,))
+        conn.execute(f"INSERT INTO lab.t (key, value) SELECT {case.key_sql}, (random() * 500)::numeric(10,2) "
+                     f"FROM generate_series(1, {ROWS}) AS g")
+        conn.execute("ANALYZE lab.t")
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA lab TO {}").format(role))
+        conn.execute(sql.SQL("GRANT SELECT, INSERT ON lab.t TO {}").format(role))
+
+
+def statement(mix: Mix, step: str, rng: random.Random) -> sql.Composable:
+    if step == "read":
+        return sql.SQL("SELECT count(*), sum(value) FROM lab.t WHERE key = {}").format(sql.Literal(mix.key(rng)))
+    return sql.SQL("INSERT INTO lab.t (key, value) SELECT {}, (random() * 500)::numeric(10,2) "
+                   "FROM generate_series(1, {})").format(sql.Literal(mix.key(rng) or 1), sql.Literal(mix.write_rows))
+
+
+def observe(case: Case, run: int) -> dict:
+    """The first snapshot, as the agent would take it, then the traffic, then what the agent would see."""
+    rng = random.Random(run)
+    with connect(DATABASE) as conn:
+        first = collector.collect(conn)
+        conn.execute("INSERT INTO hybriddb.snapshots (tables, indexes, statements) VALUES (%s, %s, %s)",
+                     tuple(json.dumps(first[k], default=str) for k in ("tables", "indexes", "statements")))
+    with connect(DATABASE, ROLE) as app:
+        for step in case.observed.cycle() * case.observe_cycles:
+            app.execute(statement(case.observed, step, rng))
+    time.sleep(1)             # let the table counters arrive
+    with connect(DATABASE) as conn:
+        return collector.collect(conn)
+
+
+def ask_model(seen: dict, config: Config) -> list[Advice]:
+    for wait in (20, 60, None):
+        try:
+            return model.propose(seen, config.api_key, config.base_url, config.model)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            if wait is None:
+                raise RuntimeError(f"the model could not be asked: {error}") from error
+            say(f"    model call failed, trying again in {wait} s: {error}")
+            time.sleep(wait)
+
+
+def program(*arguments: str, watch_s: int) -> str:
+    """The same commands a person runs, pointed at the experiment database."""
+    environment = {**os.environ, "HYBRIDDB_DATABASE": DATABASE, "HYBRIDDB_WATCH_S": str(watch_s)}
+    result = subprocess.run([sys.executable, "-m", *arguments], env=environment, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f"{arguments[0]} failed: {(result.stderr or result.stdout)[-600:]}")
+    return result.stdout
+
+
+class Traffic:
+    """Keeps the later traffic running while the applier watches."""
+
+    def __init__(self, mix: Mix, run: int):
+        self.mix, self.rng = mix, random.Random(1000 + run)
+        self.stop, self.error = threading.Event(), None
+        self.thread = threading.Thread(target=self.send)
+
+    def send(self):
+        try:
+            with connect(DATABASE, ROLE) as app:
+                steps, position = self.mix.cycle(), 0
+                while not self.stop.is_set():
+                    app.execute(statement(self.mix, steps[position % len(steps)], self.rng))
+                    position += 1
+                    time.sleep(0.05)
+        except psycopg.Error as error:
+            self.error = error
+
+    def __enter__(self):
+        self.thread.start()
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join()
+        if self.error:
+            raise RuntimeError(f"the traffic stopped: {self.error}")
+
+
+def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
+    """Time the same later traffic with and without the index, in turns. Nothing here uses HybridDB's figures."""
+    steps = case.later.cycle()
+    while len(steps) < 40:
+        steps += case.later.cycle()
+    rng = random.Random(2000 + run)
+    batch = [statement(case.later, step, rng) for step in steps]
+    times = {False: [], True: []}
+    with connect(DATABASE) as conn:
+        for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
+                                "WHERE indrelid = 'lab.t'::regclass AND NOT indisprimary").fetchall():
+            conn.execute(f"DROP INDEX {row['name']}")
+        for round_number in range(ROUNDS + 1):
+            for indexed in ((False, True) if round_number % 2 else (True, False)):
+                if indexed:
+                    conn.execute(action.sql("lab_truth"))
+                conn.execute("VACUUM ANALYZE lab.t")
+                with conn.transaction(force_rollback=True):
+                    started = time.perf_counter()
+                    for query in batch:
+                        conn.execute(query)
+                    if round_number:              # the first round only warms the cache
+                        times[indexed].append((time.perf_counter() - started) * 1000)
+                if indexed:
+                    conn.execute("DROP INDEX lab.lab_truth")
+    without, with_index = statistics.median(times[False]), statistics.median(times[True])
+    return {"without_ms": round(without, 2), "with_ms": round(with_index, 2), "label": score.label(without, with_index)}
+
+
+def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_s: int) -> dict:
+    record = {"case": case.name, "trap": case.trap, "run": run, "watch_s": watch_s,
+              "source": "model" if use_model else "fixed", "model": config.model if use_model else None,
+              "server": admin.execute("SHOW server_version").fetchone()["server_version"],
+              "candidate": None, "verdict": None, "live": None}
+    build(admin, case, run)
+    seen = observe(case, run)
+
+    if use_model:
+        proposals = ask_model(seen, config)
+        record["proposals"] = [p.suggested_sql for p in proposals if p.suggested_sql]
+        indexes = [p for p in proposals if (a := logic.parse(p.suggested_sql)) and a.kind == "index"
+                   and (a.schema, a.table) == ("lab", "t")]
+        if not indexes:
+            return record
+        advice = canonical(indexes[0])
+    else:
+        advice = canonical(Advice("index", "lab.t(key)", "Index on key", "fixed suggestion for the experiment",
+                                  "CREATE INDEX ON lab.t (key)"))
+    action = logic.parse(advice.suggested_sql)
+    record["candidate"] = advice.suggested_sql
+
+    with connect(DATABASE) as conn:
+        number = conn.execute(
+            """INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
+               VALUES ('model', %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (advice.kind, advice.target, advice.title, advice.reason, advice.suggested_sql, advice.risk)
+        ).fetchone()["id"]
+    program("hybriddb_rehearser", watch_s=watch_s)
+    with connect(DATABASE) as conn:
+        rehearsal = conn.execute("SELECT verdict, summary FROM hybriddb.rehearsals WHERE advice_id = %s "
+                                 "ORDER BY id DESC LIMIT 1", (number,)).fetchone()
+    record["verdict"], record["rehearsal"] = rehearsal["verdict"], rehearsal["summary"]
+    verdict, tried = rehearsal["verdict"], action
+    if verdict == "redundant":
+        # The rehearser found a smaller index that does the job. That is the one a person would apply.
+        with connect(DATABASE) as conn:
+            winner = conn.execute("SELECT id, suggested_sql FROM hybriddb.open_advice "
+                                  "WHERE verdict = 'verified' AND id <> %s LIMIT 1", (number,)).fetchone()
+        if winner:
+            verdict, number, tried = "verified", winner["id"], logic.parse(winner["suggested_sql"])
+            record["tried_instead"] = winner["suggested_sql"]
+
+    if verdict == "verified":
+        with Traffic(case.later, run):
+            program("hybriddb_applier", "apply", str(number), watch_s=watch_s)
+        with connect(DATABASE) as conn:
+            change = conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
+        record["live"], record["live_reason"] = change["status"], change["reason"]
+
+    record["truth"] = measure_truth(case, action, run)
+    if tried != action:
+        record["truth_tried"] = measure_truth(case, tried, run)
+    record["decisions"] = score.decisions(verdict, record["live"])
+    return record
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="hybriddb_lab")
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--case", action="append", choices=[c.name for c in CASES])
+    parser.add_argument("--ask-model", action="store_true", help="test the configured model's suggestions")
+    parser.add_argument("--watch", type=int, default=10, help="seconds the applier watches, before and after")
+    options = parser.parse_args()
+    config = Config.from_env()
+    if options.ask_model and not config.api_key:
+        say("No LLM_API_KEY is set, so there is no model to ask.")
+        return 2
+    cases = [c for c in CASES if not options.case or c.name in options.case]
+    records = []
+    with connect("postgres") as admin:
+        if not admin.execute("SELECT pg_try_advisory_lock(hashtext('hybriddb_lab')) AS ok").fetchone()["ok"]:
+            say("An experiment is already running.")
+            return 1
+        # The copies used for rehearsal share one folder, so no other rehearsal may run meanwhile.
+        own = connect(config.database)
+        if not own.execute("SELECT pg_try_advisory_lock(hashtext('hybriddb_rehearser')) AS ok").fetchone()["ok"]:
+            say("A rehearsal or a change is running. Try again when it is done.")
+            return 1
+        try:
+            for run in range(1, options.runs + 1):
+                for case in cases:
+                    say(f"run {run}/{options.runs}  {case.name}: {case.trap}")
+                    try:
+                        record = one_run(admin, case, run, config, options.ask_model, options.watch)
+                    except (psycopg.Error, RuntimeError, OSError) as error:
+                        # A failed run is a result too, and is written down.
+                        record = {"case": case.name, "run": run, "error": str(error)[:800]}
+                        say(f"    failed: {error}")
+                    records.append(record)
+                    print(json.dumps(record), flush=True)
+        finally:
+            drop_database(admin)
+            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(ROLE)))
+            own.close()
+    say("\n" + score.summarize(records))
+    failed = sum("error" in r for r in records)
+    if failed:
+        say(f"{failed} run(s) failed; see the records.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

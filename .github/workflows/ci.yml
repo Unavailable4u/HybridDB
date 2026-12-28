@@ -29,5 +29,7 @@ jobs:
           sleep 3
           make apply ID="$(sql "SELECT id FROM hybriddb.open_advice WHERE title = 'ci'")"
           test "$(sql "SELECT status FROM hybriddb.changes")" = kept
+      - name: The experiment runner works
+        run: make experiment RUNS=1 CASE=read_heavy && ! grep -q '"error"' paper/results/*.jsonl
       - if: failure()
         run: docker compose logs db

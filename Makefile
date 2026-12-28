@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes test reset
+.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes experiment test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -53,6 +53,15 @@ changes:
 traffic:
 	$(PSQL) -q -o /dev/null < demo/traffic.sql
 
+# Runs the hard cases and saves what happened. ASK_MODEL=1 tests your model's suggestions; MODEL= picks one.
+RUNS ?= 3
+experiment:
+	@mkdir -p paper/results
+	@out=paper/results/$$(date +%Y%m%d-%H%M%S).jsonl; \
+	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb \
+	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(if $(CASE),--case $(CASE)) > $$out; \
+	status=$$?; echo "Records saved in $$out"; exit $$status
+
 demo:
 	$(PSQL) -q -o /dev/null < demo/01_missing_index.sql
 	@sleep 2
@@ -67,7 +76,7 @@ demo-writes:
 	$(MAKE) observe
 
 test:
-	PYTHONPATH=agent python3 -m unittest discover -s tests -v
+	PYTHONPATH=agent:failure_lab python3 -m unittest discover -s tests -v
 
 # Deletes the database volume and everything in it.
 reset:

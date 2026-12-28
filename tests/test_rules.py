@@ -2,6 +2,8 @@ import unittest
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, kind_of, pair
+from hybriddb_lab.cases import CASES, Mix
+from hybriddb_lab.score import decisions, judged, label, outcome
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -202,6 +204,32 @@ class ApplyTests(unittest.TestCase):
         before = {"w": self.row(self.WRITE, 1, 900.0, rows=200_000)}
         after = {"w": self.row(self.WRITE, 50, 20.0, rows=1000)}
         self.assertEqual(pair(before, after, self.ACTION)[1:], ([], 1))
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_truth_needs_a_clear_difference(self):
+        self.assertEqual([label(10, 8), label(10, 9.5), label(10, 12)], ["helps", "no difference", "hurts"])
+
+    def test_policies_are_scored_against_the_truth(self):
+        kept = decisions("verified", "watching")
+        self.assertEqual(kept, {"do nothing": False, "apply directly": True, "rehearse only": True,
+                                "rehearse and watch": True})
+        self.assertFalse(decisions("verified", "removed")["rehearse and watch"])
+        self.assertFalse(decisions("rejected", None)["rehearse only"])
+        self.assertEqual(outcome(True, "no difference"), "kept a useless or harmful index")
+        self.assertEqual(outcome(False, "helps"), "missed a helpful index")
+        self.assertEqual(outcome(False, "hurts"), "right")
+
+    def test_a_smaller_index_is_judged_on_its_own_truth(self):
+        record = {"decisions": decisions("verified", "kept"), "truth": {"label": "hurts"},
+                  "truth_tried": {"label": "helps"}}
+        self.assertEqual(judged(record, "rehearse and watch"), "right")
+        self.assertEqual(judged(record, "apply directly"), "kept a useless or harmful index")
+
+    def test_traffic_is_mixed_evenly(self):
+        self.assertEqual(Mix(reads=2, writes=2).cycle(), ["read", "write", "read", "write"])
+        self.assertEqual(Mix(reads=20, writes=1).cycle().count("write"), 1)
+        self.assertEqual(len({c.name for c in CASES}), len(CASES))
 
 
 if __name__ == "__main__":

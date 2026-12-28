@@ -56,7 +56,8 @@ Know its limits:
 
 - Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
 - Only one-table `SELECT`s with `=` filters are replayed, with values sampled from the table, not your real traffic.
-- Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.\n- For a multi-column index, the smaller versions are tried too and offered if they pass.
+- Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.
+- For a multi-column index, the smaller versions are tried too and offered if they pass.
 - Making the copy reads the whole database, so run it at a quiet time. It needs free disk of about 1.5 times the size.
 - Functions called by your queries run again in the copy, including any that reach outside the database.
 
@@ -91,6 +92,21 @@ Know its limits:
 - Only one-table `SELECT`s with `=` filters count as matching reads.
 - Write cost is compared only for statements that still write about as many rows each.
 - Without traffic just before the build, the "before" figures come from all recorded history.
+
+## Experiments
+
+```bash
+make experiment                      # five hard cases, three runs each, with a fixed suggestion
+make experiment ASK_MODEL=1          # the same, with suggestions from your model
+make experiment MODEL=<model name>   # with another model from the same provider
+```
+
+Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
+commands you use, then times the later traffic with and without the index to see what was really true.
+Records are saved in `paper/results/`. It takes about seven minutes for three runs and leaves your data alone,
+but it loads the machine, so do not run it on a busy server.
+
+With a model, it receives the names, statistics and query shapes of the made-up experiment table.
 
 ## Risk levels
 
@@ -134,7 +150,7 @@ The model you choose affects which suggestions appear. It does not affect what i
 | `agent/` | The agent (collector, rules, model client), the rehearser and the applier |
 | `extension/` | The `hybriddb` PostgreSQL extension |
 | `docker/` | Image, start script, first-time setup |
-| `demo/`, `failure_lab/` | Scenarios that try to break it |
+| `demo/`, `failure_lab/` | Scenarios that try to break it, and the experiment runner |
 | `docs/` | Design |
 | `paper/` | Research question, related work, experiment log |
 
