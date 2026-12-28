@@ -94,17 +94,37 @@ One entry per run. Keep failed runs.
   1.7 times and the best gain about 20 times.
 - Conclusion: HybridDB did not do better than simpler policies on these cases.
 
-## 2026-12-28: after two fixes, with two counter-cases (not yet run)
+## 2026-12-28: after two fixes, with two counter-cases
 
-- Commit:
+- Commit: a35fc7f
 - Question: do the fixes for reads_stop and rare_values work, and what do they break?
 - Changes: rehearsal also tries less common values; an unused index on a written table is removed after a wait.
 - Predictions (written before the run in the container): reads_stop removed; rare_values kept;
   reads_pause removed although it helps (a failure); common_only passes rehearsal and is removed by the live
   check; read_heavy, write_heavy and big_customer behave as before.
 - Setup: `make experiment`, 7 cases, 3 runs. The wait for an unused index is 10 s here, not one day.
+- Runs and results: 21 case runs, none failed (`paper/results/20261228-162943.jsonl`). All predictions held in all
+  runs. Right / kept bad / missed: rehearse and watch 16/0/5, rehearse only 14/7/0, apply directly 11/10/0,
+  do nothing 10/0/11. The five misses: reads_pause 3, big_customer 2.
+- Time under each policy relative to the better choice (geometric mean, worst case): rehearse only 1.07, 1.6;
+  apply directly 1.08, 1.6; rehearse and watch 1.82, 72.9; do nothing 4.42, 72.9.
+- The big_customer disagreement repeated: the live check saw no gain in all three runs (14.0 to 16.7, 29.0 to
+  28.4 and 12.0 to 12.7 ms), while the separate timing gave 0.83, 0.83 and 0.95. Still unexplained.
+- Conclusion: HybridDB had the most right answers and kept no bad index, but one wrong removal cost up to 72.9
+  times, far more than any kept bad index here (1.6 times). By time lost it was worse than rehearsal alone.
+  The first five cases shaped the fixes, so their better score is not evidence of a general improvement.
+  reads_pause stands for a pause longer than the wait before removal.
+
+## 2026-12-28: the same cases with a real model (not yet run)
+
+- Commit:
+- Question: does a real model's suggestion change what the policies decide?
+- Predictions (written before the run): the model suggests an index starting with `key` in every case and run;
+  the decisions of rehearse and watch are the same per case as with the fixed suggestion.
+- Setup: `make experiment ASK_MODEL=1`, 7 cases, 3 runs; model name is in the records.
 - Runs and results:
 - Conclusion:
+
 
 ## YYYY-MM-DD: name
 
