@@ -134,9 +134,9 @@ One entry per run. Keep failed runs.
 - Conclusion: both predictions held. One model only, so nothing about model strength yet.
 
 
-## 2026-12-28: timing with an interval (not yet run)
+## 2026-12-28: timing with an interval
 
-- Commit:
+- Commit: b1eae63
 - Question: which truth labels survive when the timing has to show its uncertainty?
 - Change to the instrument, not the system: 11 paired rounds, a checkpoint first, a label only if the whole 95%
   interval supports it. Made after seeing the noise; earlier scores are kept as they were recorded.
@@ -144,6 +144,22 @@ One entry per run. Keep failed runs.
   reads_stop hurts; common_only makes no difference; big_customer and write_heavy are unclear in at least one
   run each. HybridDB's decisions do not change.
 - Setup: `make experiment`, fixed suggestion, 7 cases, 3 runs.
+- Runs and results: 21 case runs, none failed (`paper/results/20261228-171107.jsonl`). All predictions held:
+  write_heavy unclear in 3 runs, big_customer in 2. Right / kept bad / missed / unclear: rehearse and watch
+  12/0/4/5, rehearse only 10/6/0/5, apply directly 10/6/0/5, do nothing 6/0/10/5.
+- Conclusion: of the 16 runs with a clear truth, HybridDB got 12 right and kept no bad index. Its misses were
+  reads_pause (3) and big_customer (1). The interval shows noise within one session only, not between sessions.
+
+## 2026-12-28: trying the other index after a failed one (not yet run)
+
+- Commit:
+- Question: does HybridDB still lose a good larger index to a smaller one that fails on live traffic?
+- Changes: after a removed index, the one rehearsal had set aside may be applied. The experiment's table is now
+  vacuumed when filled, as a table in use would be. New case `covering`, written to exercise the change.
+- Predictions (written before any run of this code): in covering, rehearsal sets the suggested index aside, the
+  smaller one is removed, the suggested one is then kept and is right; rehearse only misses there. The other
+  seven cases decide as before.
+- Setup: `make experiment`, 8 cases, 3 runs.
 - Runs and results:
 - Conclusion:
 

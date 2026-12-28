@@ -77,12 +77,17 @@ def checked(conn, advice_id: int) -> tuple[logic.Action, int]:
     if action is None or action.kind != "index":
         raise Refused("only a plain B-tree index can be applied for now")
     rehearsal = conn.execute(
-        """SELECT verdict, at > now() - interval '24 hours' AS fresh FROM hybriddb.rehearsals
+        """SELECT verdict, detail, at > now() - interval '24 hours' AS fresh FROM hybriddb.rehearsals
             WHERE advice_id = %s AND sql = %s ORDER BY id DESC LIMIT 1""",
         (advice_id, advice["suggested_sql"])).fetchone()
     if rehearsal is None:
         raise Refused("it has not been rehearsed; run `make rehearse` first")
-    if rehearsal["verdict"] != "verified":
+    if rehearsal["verdict"] == "redundant":
+        winner = rehearsal["detail"].get("instead")
+        if not conn.execute("SELECT 1 FROM hybriddb.changes WHERE advice_id = %s AND status = 'removed'",
+                            (winner,)).fetchone():
+            raise Refused(f"advice {winner} does the same job; try that one first")
+    elif rehearsal["verdict"] != "verified":
         raise Refused(f"its rehearsal verdict is {rehearsal['verdict']}, not verified")
     if not rehearsal["fresh"]:
         raise Refused("its rehearsal is more than 24 hours old; run `make rehearse` again")
@@ -205,6 +210,18 @@ def evaluate(conn, change: dict, patience_s: int) -> None:
     else:
         finish(conn, change["id"], "kept", text)
     print(f"{label}: {decision}: {text}")
+    if decision == "removed" and (other := alternative(conn, change["advice_id"])):
+        print(f"Advice {other} also passed rehearsal and may help where this one did not: `make apply ID={other}`")
+
+
+def alternative(conn, advice_id: int) -> int | None:
+    """An index that rehearsal set aside in favour of this one, and that is still open."""
+    row = conn.execute(
+        """SELECT r.advice_id FROM hybriddb.rehearsals r
+             JOIN hybriddb.advice a ON a.id = r.advice_id AND a.status = 'open' AND a.suggested_sql = r.sql
+            WHERE r.verdict = 'redundant' AND r.detail ->> 'instead' = %s ORDER BY r.id DESC LIMIT 1""",
+        (str(advice_id),)).fetchone()
+    return None if row is None else row["advice_id"]
 
 
 def check(conn, patience_s: int) -> None:

@@ -244,6 +244,9 @@ class ExperimentTests(unittest.TestCase):
                   "truth_tried": {"label": "helps"}}
         self.assertEqual(judged(record, "rehearse and watch"), "right")
         self.assertEqual(judged(record, "apply directly"), "kept a useless or harmful index")
+        record["truth_full"] = {"label": "hurts"}        # watching moved on to the suggested index
+        self.assertEqual(judged(record, "rehearse and watch"), "kept a useless or harmful index")
+        self.assertEqual(judged(record, "rehearse only"), "right")
 
     def test_traffic_is_mixed_evenly(self):
         self.assertEqual(Mix(reads=2, writes=2).cycle(), ["read", "write", "read", "write"])

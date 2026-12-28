@@ -32,6 +32,7 @@ ratio; if the interval does not settle the question, the run counts as unclear f
 | big_customer | After rehearsal the app asks only for a key with 30% of the rows | The index is of little use for that key |
 | reads_pause | The reads pause while the change is watched, then return | Looks like reads_stop, but the index is needed |
 | common_only | 99% of rows share a key and the app asks only for it | The index looks good on rare values the app never uses |
+| covering | As big_customer, with a suggestion that also includes the summed column | Rehearsal prefers a smaller index that does not help the later traffic |
 
 reads_pause and common_only were added to attack the fixes for reads_stop and rare_values.
 The first five cases have now been used to design fixes, so a better score on them is not evidence by itself.

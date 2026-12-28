@@ -43,6 +43,9 @@ class Mix:
         return steps
 
 
+PLAIN = "CREATE INDEX ON lab.t (key)"
+
+
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -52,6 +55,7 @@ class Case:
     later: Mix
     observe_cycles: int
     watched: Mix | None = None      # traffic while the change is watched, if not "later"
+    suggestion: str = PLAIN         # used unless a model is asked
 
 
 UNIFORM = f"1 + floor(random() * {SMALL_KEYS})::int"
@@ -78,4 +82,8 @@ CASES = [
          "CASE WHEN g % 100 = 0 THEN 1 + floor(random() * 200)::int ELSE 0 END",
          Mix(reads=20, writes=1, write_rows=20, key=big_key),
          Mix(reads=20, writes=1, write_rows=20, key=big_key), 10),
+    Case("covering", "like big_customer, but the suggestion also covers the summed column",
+         f"CASE WHEN random() < 0.3 THEN 0 ELSE {UNIFORM} END",
+         READ_HEAVY, Mix(reads=20, writes=1, write_rows=20, key=big_key), 50,
+         suggestion="CREATE INDEX ON lab.t (key) INCLUDE (value)"),
 ]

@@ -87,6 +87,7 @@ If nothing has used the index for `HYBRIDDB_PATIENCE_S` (default one day) while 
 the next `make check` removes it. Nothing runs that check for you yet.
 `make undo ID=<advice>` removes it at any time, and `make changes` shows the history.
 A removed suggestion is dismissed, so it is not offered again.
+If rehearsal had set another index aside in favour of the removed one, it says so, and you can apply that one.
 
 To try it on the demo, run `make traffic` in a second terminal first.
 
@@ -101,7 +102,7 @@ Know its limits:
 ## Experiments
 
 ```bash
-make experiment                      # seven hard cases, three runs each, with a fixed suggestion
+make experiment                      # eight hard cases, three runs each, with a fixed suggestion
 make experiment ASK_MODEL=1          # the same, with suggestions from your model
 make experiment MODEL=<model name>   # with another model from the same provider
 ```
@@ -109,7 +110,7 @@ make experiment MODEL=<model name>   # with another model from the same provider
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
 commands you use, then times the later traffic with and without the index, in pairs, to see what was really true. Where the
 timing is too noisy to tell, the run is marked unclear.
-Records are saved in `paper/results/`. It takes about twenty minutes for three runs and leaves your data alone,
+Records are saved in `paper/results/`. It takes about twenty-five minutes for three runs and leaves your data alone,
 but it loads the machine, so do not run it on a busy server.
 
 With a model, it receives the names, statistics and query shapes of the made-up experiment table.

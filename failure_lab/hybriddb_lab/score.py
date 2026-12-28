@@ -46,8 +46,11 @@ def outcome(keeps: bool, truth: str) -> str:
 def judged(record: dict, policy: str) -> str:
     """HybridDB may keep a smaller index than was suggested, so it is judged on what it really kept."""
     keeps = record["decisions"][policy]
-    own = keeps and policy in ("rehearse only", "rehearse and watch")
-    truth = record.get("truth_tried", record["truth"]) if own else record["truth"]
+    truth = record["truth"]
+    if keeps and policy == "rehearse only":
+        truth = record.get("truth_tried", truth)
+    elif keeps and policy == "rehearse and watch":
+        truth = record.get("truth_full", record.get("truth_tried", truth))
     return outcome(keeps, truth["label"])
 
 

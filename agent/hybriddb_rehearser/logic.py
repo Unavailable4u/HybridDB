@@ -167,4 +167,6 @@ def drop_redundant(results: list[dict]) -> None:
                       and small["after_ms"] - big["after_ms"] >= MIN_SAVED_MS)
             loser, winner = (small, big) if faster else (big, small)
             loser["verdict"] = "redundant"
+            # The applier lets this one be tried if the winner fails on the live database.
+            loser.setdefault("detail", {})["instead"] = winner["advice_id"]
             loser["summary"] = f"advice {winner['advice_id']} does the same job; {loser['summary']}"

@@ -69,7 +69,8 @@ def build(admin, case: Case, run: int) -> None:
         conn.execute("SELECT setseed(%s)", (run / 1000,))
         conn.execute(f"INSERT INTO lab.t (key, value) SELECT {case.key_sql}, (random() * 500)::numeric(10,2) "
                      f"FROM generate_series(1, {ROWS}) AS g")
-        conn.execute("ANALYZE lab.t")
+        # A table that has been in use a while has been vacuumed; index-only scans depend on it.
+        conn.execute("VACUUM ANALYZE lab.t")
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA lab TO {}").format(role))
         conn.execute(sql.SQL("GRANT SELECT, INSERT ON lab.t TO {}").format(role))
 
@@ -200,7 +201,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
         advice = canonical(indexes[0])
     else:
         advice = canonical(Advice("index", "lab.t(key)", "Index on key", "fixed suggestion for the experiment",
-                                  "CREATE INDEX ON lab.t (key)"))
+                                  case.suggestion))
     action = logic.parse(advice.suggested_sql)
     record["candidate"] = advice.suggested_sql
 
@@ -211,6 +212,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
             (advice.kind, advice.target, advice.title, advice.reason, advice.suggested_sql, advice.risk)
         ).fetchone()["id"]
     program("hybriddb_rehearser", watch_s=watch_s)
+    suggested = number
     with connect(DATABASE) as conn:
         rehearsal = conn.execute("SELECT verdict, summary FROM hybriddb.rehearsals WHERE advice_id = %s "
                                  "ORDER BY id DESC LIMIT 1", (number,)).fetchone()
@@ -225,16 +227,28 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
             verdict, number, tried = "verified", winner["id"], logic.parse(winner["suggested_sql"])
             record["tried_instead"] = winner["suggested_sql"]
 
-    if verdict == "verified":
+    def apply(advice_id: int) -> dict:
         with Traffic(case.watched or case.later, run):
-            program("hybriddb_applier", "apply", str(number), watch_s=watch_s)
+            program("hybriddb_applier", "apply", str(advice_id), watch_s=watch_s)
         with connect(DATABASE) as conn:
-            change = conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
+            return conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
+
+    second = False
+    if verdict == "verified":
+        change = apply(number)
+        # If the smaller index did not help, a person would follow the applier's hint and try the other one.
+        second = (change["status"] == "removed" and tried != action
+                  and not change["reason"].startswith("not used once"))
+        if second:
+            record["first_live_reason"] = change["reason"]
+            change = apply(suggested)
         record["live"], record["live_reason"] = change["status"], change["reason"]
 
     record["truth"] = measure_truth(case, action, run)
     if tried != action:
         record["truth_tried"] = measure_truth(case, tried, run)
+    if second:
+        record["truth_full"] = record["truth"]        # watching ended on the suggested index itself
     record["decisions"] = score.decisions(verdict, record["live"])
     return record
 
