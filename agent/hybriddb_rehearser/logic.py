@@ -116,6 +116,19 @@ def judge(before: list[float], after: list[float], calls: list[int]) -> tuple[st
     return "rejected", f"no clear gain: {summary}", ratio
 
 
+def combine(by_rows: tuple, by_values: tuple) -> tuple[str, str, str, float]:
+    """One verdict from two samples: values picked from rows, and values picked from the distinct ones.
+
+    The application's real values are unknown, so a gain in either sample is enough to go on to the live
+    check. A query getting slower in either sample rejects. Returns which sample the figures come from."""
+    for kind, (verdict, summary, ratio) in (("rows", by_rows), ("spread", by_values)):
+        if summary.startswith("a query got slower"):
+            return kind, verdict, summary, ratio
+    if by_rows[0] != "verified" and by_values[0] == "verified":
+        return "spread", "verified", f"only for less common values: {by_values[1]}", by_values[2]
+    return "rows", *by_rows
+
+
 def smaller_versions(action: Action) -> list[Action]:
     """Cheaper indexes worth trying beside a suggested one: leading key columns, and no INCLUDE."""
     if action.kind != "index":

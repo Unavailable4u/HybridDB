@@ -4,6 +4,7 @@ import re
 from hybriddb_rehearser.logic import Action, bind_columns, judge, since, weigh_writes
 
 MIN_CALLS = 50          # matching reads needed both before and after
+MIN_ROWS = 1000         # rows written that make an unused index a real cost
 
 
 def kind_of(query: str, action: Action) -> str | None:
@@ -50,6 +51,13 @@ def pair(before: dict, after: dict, action: Action) -> tuple[list, list, int]:
 
 def enough(reads: list) -> bool:
     return sum(r[2] for r in reads) >= MIN_CALLS and sum(r[3] for r in reads) >= MIN_CALLS
+
+
+def judge_unused(scans: int, rows_written: int, age_s: float, patience_s: int) -> str | None:
+    """Why to remove an index that nothing has used, or None to go on waiting."""
+    if scans or rows_written < MIN_ROWS or age_s < patience_s:
+        return None
+    return f"not used once in {age_s:.0f} s, while {rows_written} rows were written to the table"
 
 
 def judge_live(reads: list, writes: list, used: bool) -> tuple[str | None, str]:

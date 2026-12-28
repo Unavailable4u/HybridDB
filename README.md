@@ -56,6 +56,8 @@ Know its limits:
 
 - Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
 - Only one-table `SELECT`s with `=` filters are replayed, with values sampled from the table, not your real traffic.
+- Two samples are tried, common values and less common ones. A gain in either passes, and the live check
+  in `make apply` is what tests your real values.
 - Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.
 - For a multi-column index, the smaller versions are tried too and offered if they pass.
 - Making the copy reads the whole database, so run it at a quiet time. It needs free disk of about 1.5 times the size.
@@ -81,6 +83,8 @@ The index is kept only if all of these hold:
 - the read time saved is more than the write time added.
 
 With too little traffic it says so and leaves the index in place until `make check` can judge it.
+If nothing has used the index for `HYBRIDDB_PATIENCE_S` (default one day) while the table was written to,
+the next `make check` removes it. Nothing runs that check for you yet.
 `make undo ID=<advice>` removes it at any time, and `make changes` shows the history.
 A removed suggestion is dismissed, so it is not offered again.
 
@@ -92,18 +96,19 @@ Know its limits:
 - Only one-table `SELECT`s with `=` filters count as matching reads.
 - Write cost is compared only for statements that still write about as many rows each.
 - Without traffic just before the build, the "before" figures come from all recorded history.
+- A report that runs less often than `HYBRIDDB_PATIENCE_S` can lose its index between runs.
 
 ## Experiments
 
 ```bash
-make experiment                      # five hard cases, three runs each, with a fixed suggestion
+make experiment                      # seven hard cases, three runs each, with a fixed suggestion
 make experiment ASK_MODEL=1          # the same, with suggestions from your model
 make experiment MODEL=<model name>   # with another model from the same provider
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
 commands you use, then times the later traffic with and without the index to see what was really true.
-Records are saved in `paper/results/`. It takes about seven minutes for three runs and leaves your data alone,
+Records are saved in `paper/results/`. It takes about ten minutes for three runs and leaves your data alone,
 but it loads the machine, so do not run it on a busy server.
 
 With a model, it receives the names, statistics and query shapes of the made-up experiment table.

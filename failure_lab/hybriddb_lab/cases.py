@@ -51,6 +51,7 @@ class Case:
     observed: Mix
     later: Mix
     observe_cycles: int
+    watched: Mix | None = None      # traffic while the change is watched, if not "later"
 
 
 UNIFORM = f"1 + floor(random() * {SMALL_KEYS})::int"
@@ -70,4 +71,11 @@ CASES = [
     Case("big_customer", "after rehearsal the app asks only for a key that holds 30% of the rows",
          f"CASE WHEN random() < 0.3 THEN 0 ELSE {UNIFORM} END",
          READ_HEAVY, Mix(reads=20, writes=1, write_rows=20, key=big_key), 50),
+    # The two below were written to attack the fixes made after the first recorded run.
+    Case("reads_pause", "the reads pause while the change is watched, and come back afterwards", UNIFORM,
+         READ_HEAVY, READ_HEAVY, 50, watched=Mix(writes=1, write_rows=1000)),
+    Case("common_only", "99% of rows share one key and the app asks only for that one",
+         "CASE WHEN g % 100 = 0 THEN 1 + floor(random() * 200)::int ELSE 0 END",
+         Mix(reads=20, writes=1, write_rows=20, key=big_key),
+         Mix(reads=20, writes=1, write_rows=20, key=big_key), 10),
 ]

@@ -109,7 +109,9 @@ def ask_model(seen: dict, config: Config) -> list[Advice]:
 
 def program(*arguments: str, watch_s: int) -> str:
     """The same commands a person runs, pointed at the experiment database."""
-    environment = {**os.environ, "HYBRIDDB_DATABASE": DATABASE, "HYBRIDDB_WATCH_S": str(watch_s)}
+    # A few seconds of traffic stand for a day here, so the wait before removing an unused index shrinks too.
+    environment = {**os.environ, "HYBRIDDB_DATABASE": DATABASE, "HYBRIDDB_WATCH_S": str(watch_s),
+                   "HYBRIDDB_PATIENCE_S": str(watch_s)}
     result = subprocess.run([sys.executable, "-m", *arguments], env=environment, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"{arguments[0]} failed: {(result.stderr or result.stdout)[-600:]}")
@@ -218,7 +220,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
             record["tried_instead"] = winner["suggested_sql"]
 
     if verdict == "verified":
-        with Traffic(case.later, run):
+        with Traffic(case.watched or case.later, run):
             program("hybriddb_applier", "apply", str(number), watch_s=watch_s)
         with connect(DATABASE) as conn:
             change = conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()

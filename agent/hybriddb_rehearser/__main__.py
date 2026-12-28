@@ -81,7 +81,7 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
             continue
         try:
             conn = copy.as_role(statement["rolname"])
-            rows = [()]
+            rows = spread = [()]
             if columns:
                 wanted = sql.SQL(", ").join(sql.SQL("{} AS {}").format(sql.Identifier(c), sql.Identifier(f"p{i}"))
                                             for i, c in enumerate(columns))
@@ -91,8 +91,13 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
                 sample = conn.execute(sql.SQL("SELECT {} FROM {} WHERE {} ORDER BY random() LIMIT {}").format(
                     wanted, table, present, sql.Literal(SAMPLES))).fetchall()
                 rows = [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
+                # Picking rows favours common values. Picking from distinct values finds the rare ones too.
+                sample = conn.execute(sql.SQL(
+                    "SELECT * FROM (SELECT DISTINCT {} FROM {} WHERE {}) d ORDER BY random() LIMIT {}").format(
+                    wanted, table, present, sql.Literal(SAMPLES))).fetchall()
+                spread = [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
             if rows:
-                found.append({**statement, "rows": rows})
+                found.append({**statement, "rows": rows, "spread": spread})
         except psycopg.Error:
             continue          # a role that cannot log in or cannot read the table
         if len(found) == 5:
@@ -100,7 +105,7 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
     return found
 
 
-def run_times(copy: Copy, query: dict) -> float:
+def run_times(copy: Copy, query: dict, rows: list) -> float:
     """Median execution time of one query, in milliseconds. Read-only."""
     conn = copy.as_role(query["rolname"])
     times = []
@@ -108,7 +113,7 @@ def run_times(copy: Copy, query: dict) -> float:
         conn.execute("SET TRANSACTION READ ONLY")
         conn.execute("PREPARE hybriddb_try AS " + query["query"].rstrip("; \n"))
         for round_number in range(ROUNDS + 1):
-            for row in query["rows"]:
+            for row in rows:
                 call = sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE hybriddb_try")
                 if row:
                     call += sql.SQL("({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
@@ -152,16 +157,21 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
                 "ratio": 1.0, "detail": {}}
 
     admin = copy.as_role("postgres")
-    before = [run_times(copy, q) for q in queries]
+    def timings() -> dict:
+        return {kind: [run_times(copy, q, q[kind]) for q in queries] for kind in ("rows", "spread")}
+
+    before = timings()
     index_name = f"hybriddb_try_{number}"
     admin.execute(action.sql(index_name))
-    after = [run_times(copy, q) for q in queries]
+    after = timings()
     if action.kind == "index":
         admin.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(action.schema, index_name)))
     calls = [q["calls"] for q in queries]
-    detail = {"queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b, "after_ms": a}
-                          for q, b, a in zip(queries, before, after)]}
-    verdict, summary, ratio = logic.judge(before, after, calls)
+    kind, verdict, summary, ratio = logic.combine(
+        logic.judge(before["rows"], after["rows"], calls), logic.judge(before["spread"], after["spread"], calls))
+    before, after = before[kind], after[kind]
+    detail = {"values": kind, "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b,
+                                           "after_ms": a} for q, b, a in zip(queries, before, after)]}
     after_ms = sum(t * c for t, c in zip(after, calls)) / sum(calls)
     return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail,
             "replayed": [{"id": q["id"], "calls": q["calls"], "saved_ms": b - a}

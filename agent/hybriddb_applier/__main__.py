@@ -103,7 +103,14 @@ def checked(conn, advice_id: int) -> tuple[logic.Action, int]:
     return action, table["bytes"]
 
 
-def apply(conn, advice_id: int, watch_s: int) -> None:
+def activity(conn, schema: str, table: str) -> dict:
+    """Rows written to the table so far, and the database's clock."""
+    return conn.execute(
+        """SELECT n_tup_ins + n_tup_upd AS written, extract(epoch FROM clock_timestamp())::float AS at
+             FROM pg_stat_user_tables WHERE schemaname = %s AND relname = %s""", (schema, table)).fetchone()
+
+
+def apply(conn, advice_id: int, watch_s: int, patience_s: int) -> None:
     action, table_bytes = checked(conn, advice_id)
     data = conn.execute("SHOW data_directory").fetchone()["data_directory"]
     free = shutil.disk_usage(data).free
@@ -140,13 +147,14 @@ def apply(conn, advice_id: int, watch_s: int) -> None:
         finish(conn, number, "failed", str(error))
         raise Refused(f"the index could not be built, and nothing was left behind: {error}")
     conn.execute("UPDATE hybriddb.changes SET status = 'watching', baseline = %s, updated_at = now() WHERE id = %s",
-                 (Jsonb({"before": before, "start": counters(conn, action), "source": source}), number))
+                 (Jsonb({"before": before, "start": counters(conn, action), "source": source,
+                         "built": activity(conn, action.schema, action.table)}), number))
     conn.execute("INSERT INTO hybriddb.events (kind, detail) VALUES ('change_built', %s)",
                  (Jsonb({"change": number, "statement": statement}),))
 
     print(f"Built. Watching for {watch_s} s...", flush=True)
     time.sleep(watch_s)
-    evaluate(conn, conn.execute("SELECT * FROM hybriddb.changes WHERE id = %s", (number,)).fetchone())
+    evaluate(conn, conn.execute("SELECT * FROM hybriddb.changes WHERE id = %s", (number,)).fetchone(), patience_s)
 
 
 def index_scans(conn, change: dict) -> int | None:
@@ -157,7 +165,7 @@ def index_scans(conn, change: dict) -> int | None:
     return None if row is None else row["idx_scan"]
 
 
-def evaluate(conn, change: dict) -> None:
+def evaluate(conn, change: dict, patience_s: int) -> None:
     label = f"advice {change['advice_id']}"
     action = logic.parse(change["statement"].replace("CONCURRENTLY ", "", 1))
     scans = index_scans(conn, change)
@@ -168,10 +176,22 @@ def evaluate(conn, change: dict) -> None:
     baseline = change["baseline"]
     reads, writes, unmatched = measure.pair(
         baseline["before"], measure.delta(counters(conn, action), baseline["start"]), action)
-    if not scans and measure.enough(reads):
+    built = baseline.get("built")
+
+    def unused() -> str | None:
+        if not built:
+            return None
+        now = activity(conn, action.schema, action.table)
+        return measure.judge_unused(scans, now["written"] - built["written"], now["at"] - built["at"], patience_s)
+
+    if not scans and (measure.enough(reads) or unused()):
         time.sleep(11)          # index counters can arrive late from an idle session
         scans = index_scans(conn, change) or 0
     decision, text = measure.judge_live(reads, writes, bool(scans))
+    if decision is None and (why := unused()):
+        remove(conn, change, why)
+        print(f"{label}: removed: {why}")
+        return
     if decision is None:
         conn.execute("UPDATE hybriddb.changes SET reason = %s, updated_at = now() WHERE id = %s", (text, change["id"]))
         print(f"{label}: still watching: {text}.\n"
@@ -187,12 +207,12 @@ def evaluate(conn, change: dict) -> None:
     print(f"{label}: {decision}: {text}")
 
 
-def check(conn) -> None:
+def check(conn, patience_s: int) -> None:
     watching = conn.execute("SELECT * FROM hybriddb.changes WHERE status = 'watching' ORDER BY id").fetchall()
     if not watching:
         print("Nothing is being watched.")
     for change in watching:
-        evaluate(conn, change)
+        evaluate(conn, change, patience_s)
 
 
 def undo(conn, advice_id: int) -> None:
@@ -211,6 +231,7 @@ def main(arguments: list[str]) -> int:
         return 2
     database = os.environ.get("HYBRIDDB_DATABASE") or os.environ.get("POSTGRES_DB") or "hybriddb"
     watch_s = int(os.environ.get("HYBRIDDB_WATCH_S") or "30")
+    patience_s = int(os.environ.get("HYBRIDDB_PATIENCE_S") or "86400")
     with psycopg.connect(dbname=database, host="/var/run/postgresql", autocommit=True, row_factory=dict_row,
                          client_encoding="utf8", prepare_threshold=None) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext(%s)) AS ok", (LOCK,)).fetchone()["ok"]:
@@ -219,11 +240,11 @@ def main(arguments: list[str]) -> int:
         try:
             recover(conn)
             if command == "apply":
-                apply(conn, int(rest[0]), watch_s)
+                apply(conn, int(rest[0]), watch_s, patience_s)
             elif command == "undo":
                 undo(conn, int(rest[0]))
             else:
-                check(conn)
+                check(conn, patience_s)
         except Refused as reason:
             print(f"Not done: {reason}", file=sys.stderr)
             return 1

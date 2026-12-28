@@ -73,7 +73,7 @@ One entry per run. Keep failed runs.
   near the 10% line (0.89 to 0.94 of the time without the index). The system keeps an index only for a 20% gain,
   while the truth label counts 10%. Neither number was changed after seeing results.
 
-## 2026-12-28: hard cases in the container (not yet run)
+## 2026-12-28: hard cases in the container
 
 - Commit:
 - Question: where does HybridDB decide wrongly, and is it better than applying a suggestion unchecked?
@@ -82,6 +82,27 @@ One entry per run. Keep failed runs.
   rare_values rejected although it helps (a failure); big_customer removed by the live check.
 - Scoring (fixed): right means the index stays exactly when it makes the later traffic at least 10% faster.
 - Setup: `make experiment`, PostgreSQL 18 image, fixed suggestion, 3 runs.
+- Runs and results: 15 case runs, none failed (`paper/results/20261228-144123.jsonl`). All five predictions held
+  in all runs. Right decisions: apply directly 9, rehearse only 9, do nothing 6, rehearse and watch 6.
+  HybridDB kept a harmful index 3 times (reads_stop, 1.38 to 1.68 of the time without it) and missed a helpful
+  one 6 times (rare_values, big_customer).
+- Disagreement: in big_customer the separate timing found the index 11 to 18% faster, but the live check saw no
+  gain (about 14 ms before, 15 ms after). The cause is not known, so this case's truth is in doubt.
+- Added after seeing the results: counting right answers weighs a small miss like a large one. Time under each
+  policy relative to the better choice (geometric mean, 15 runs): apply directly 1.12, rehearse only 1.98,
+  rehearse and watch 2.05, do nothing 3.39. Here unchecked applying lost the least time, as the worst harm was
+  1.7 times and the best gain about 20 times.
+- Conclusion: HybridDB did not do better than simpler policies on these cases.
+
+## 2026-12-28: after two fixes, with two counter-cases (not yet run)
+
+- Commit:
+- Question: do the fixes for reads_stop and rare_values work, and what do they break?
+- Changes: rehearsal also tries less common values; an unused index on a written table is removed after a wait.
+- Predictions (written before the run in the container): reads_stop removed; rare_values kept;
+  reads_pause removed although it helps (a failure); common_only passes rehearsal and is removed by the live
+  check; read_heavy, write_heavy and big_customer behave as before.
+- Setup: `make experiment`, 7 cases, 3 runs. The wait for an unused index is 10 s here, not one day.
 - Runs and results:
 - Conclusion:
 

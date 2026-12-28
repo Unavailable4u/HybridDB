@@ -1,14 +1,14 @@
 import unittest
 
 from hybriddb_agent.collector import redact
-from hybriddb_applier.measure import delta, judge_live, kind_of, pair
+from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, Mix
 from hybriddb_lab.score import decisions, judged, label, outcome
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import Advice, check, classify_risk
-from hybriddb_rehearser.logic import bind_columns, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
+from hybriddb_rehearser.logic import bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -195,6 +195,20 @@ class ApplyTests(unittest.TestCase):
 
     def test_too_little_traffic_decides_nothing(self):
         self.assertIsNone(self.judge(0.1, calls=10))
+
+    def test_an_unused_index_goes_only_after_writes_and_time(self):
+        self.assertIn("not used once", judge_unused(0, 5000, 100, 60))
+        self.assertIsNone(judge_unused(1, 5000, 100, 60))     # used
+        self.assertIsNone(judge_unused(0, 10, 100, 60))       # hardly any writes
+        self.assertIsNone(judge_unused(0, 5000, 30, 60))      # too soon
+
+    def test_a_gain_on_rare_values_counts_and_any_slowdown_rejects(self):
+        none, fast = judge([10], [9.9], [1]), judge([10], [1], [1])
+        slow = judge([1], [9], [1])
+        self.assertEqual(combine(none, fast)[:2], ("spread", "verified"))
+        self.assertEqual(combine(fast, fast)[:2], ("rows", "verified"))
+        self.assertEqual(combine(none, none)[:2], ("rows", "rejected"))
+        self.assertEqual(combine(fast, slow)[1], "rejected")
 
     def test_counters_are_compared_as_growth(self):
         grown = delta({"a": self.row("q", 15, 30.0)}, {"a": self.row("q", 10, 20.0)})
