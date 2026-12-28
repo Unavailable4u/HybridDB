@@ -279,11 +279,11 @@ One entry per run. Keep failed runs.
   and the live check's two kinds of miss (reads_pause, big_customer) need fixing. The counts follow from which
   cases were chosen and say nothing about how often each happens in real use.
 
-## 2026-12-29: why the live check misses in big_customer (not yet run on PostgreSQL 18)
+## 2026-12-29: why the live check misses in big_customer
 
-- Commit:
+- Commit: 1806b8c
 - Question: does the live check see no gain because parallel workers hide the work the scan does?
-- Instrument: `make probe` builds the big_customer table in a throwaway database and times its read with and
+- Instrument: `failure_lab/parallel_probe.sql`, then run by `make probe`, builds the big_customer table in a throwaway database and times its read with and
   without the index, with parallel workers allowed and not, back to back and 50 ms apart.
 - Seen first in the container (PostgreSQL 16, 2 processors), so not a prediction there. In 4 trials the scan used
   1 worker and the index plan none. The index took 0.87 to 1.10 of the scan's time with workers allowed and 0.47 to
@@ -291,6 +291,24 @@ One entry per run. Keep failed runs.
 - Predictions for PostgreSQL 18 (written before the run): without the index the scan starts at least 1 worker and
   with it none; at both pauses the index's share of the time is lower when workers are not allowed.
 - This would not explain why the experiment's own timing, with workers allowed, sees a gain the live check does not.
+- Runs and results: one run on PostgreSQL 18.7. The scan started 1 worker and the index plan none, as predicted.
+  The index's share of the time was 0.84 and 0.95 with workers allowed, 0.91 and 1.05 without.
+- **Wrong:** "lower when workers are not allowed". It was higher at both pauses.
+- Conclusion: parallel workers are not shown to be why the live check misses. The four shares run from 0.84 to
+  1.05 for one query on unchanged data, and each compares timings taken one block after another, as the live check
+  does.
+
+## 2026-12-29: side by side or one after the other (not yet run on PostgreSQL 18)
+
+- Commit:
+- Question: does the index make this read faster when the two are timed side by side, and does the machine's speed
+  move enough on its own to hide that from a before and after comparison?
+- Instrument: `make probe` now runs `failure_lab/pair_probe.sql`. It times the read in 100 pairs, one with the
+  index and one with index scans switched off, then times the unchanged read without the index in 8 blocks.
+- Predictions (written before any run of this code): side by side, the index takes at most 0.90 of the time at
+  both pauses. The slowest block takes more than 1.2 times as long as the fastest. If the first fails, the single
+  read barely gains and the experiment's own timing is what needs checking.
+- One trial run in the container, after the predictions, to see that it runs. Not a result.
 - Runs and results:
 - Conclusion:
 

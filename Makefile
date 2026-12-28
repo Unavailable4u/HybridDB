@@ -76,9 +76,9 @@ demo-writes:
 	@sleep 2
 	$(MAKE) observe
 
-# Times one read with and without its index, with parallel workers on and off, in a throwaway database.
+# Times one read with and without its index, side by side, in a throwaway database.
 probe:
-	docker compose exec -T -u postgres db psql -q -d postgres < failure_lab/parallel_probe.sql
+	docker compose exec -T -u postgres db psql -q -d postgres < failure_lab/pair_probe.sql
 
 test:
 	PYTHONPATH=agent:failure_lab python3 -m unittest discover -s tests -v
