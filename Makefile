@@ -1,6 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
+APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse demo demo-writes test reset
+.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -31,6 +32,26 @@ advice:
 # Tries each open suggestion on a temporary copy of the database.
 rehearse:
 	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -m hybriddb_rehearser
+
+# Builds one verified index on the real database, and removes it if it does not help.
+apply:
+	@test -n "$(ID)" || { echo "usage: make apply ID=3"; exit 1; }
+	$(APPLIER) apply $(ID)
+
+# Judges changes that are still being watched.
+check:
+	$(APPLIER) check
+
+undo:
+	@test -n "$(ID)" || { echo "usage: make undo ID=3"; exit 1; }
+	$(APPLIER) undo $(ID)
+
+changes:
+	$(PSQL) -x -c "SELECT id, advice_id, at, status, statement, reason FROM hybriddb.changes ORDER BY id"
+
+# Steady demo queries on shop.orders. Run it in a second terminal during `make apply`.
+traffic:
+	$(PSQL) -q -o /dev/null < demo/traffic.sql
 
 demo:
 	$(PSQL) -q -o /dev/null < demo/01_missing_index.sql

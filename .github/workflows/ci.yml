@@ -7,6 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: make test
       - run: make setup
+      - run: echo HYBRIDDB_WATCH_S=10 >> .env
       - run: make up
       - run: make demo
       - name: Advice was produced
@@ -21,5 +22,12 @@ jobs:
                VALUES ('model', 'index', 'shop.orders(customer_id)', 'ci', 'ci', 'CREATE INDEX ON shop.orders (customer_id)', 2)"
           make rehearse
           test "$(sql "SELECT verdict FROM hybriddb.open_advice WHERE title = 'ci'")" = verified
+      - name: A verified index is applied and kept under traffic
+        run: |
+          sql() { docker compose exec -T -u postgres db psql -d hybriddb -At -v ON_ERROR_STOP=1 -c "$1"; }
+          make traffic &
+          sleep 3
+          make apply ID="$(sql "SELECT id FROM hybriddb.open_advice WHERE title = 'ci'")"
+          test "$(sql "SELECT status FROM hybriddb.changes")" = kept
       - if: failure()
         run: docker compose logs db

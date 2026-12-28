@@ -17,6 +17,7 @@ make demo           # creates a slow table and lets the agent find it
 make demo-writes    # a busy-writing table, where an index should not pay off
 make rehearse       # tries each suggestion on a temporary copy
 make advice         # shows open advice and verdicts
+make apply ID=3     # builds one verified index on the real database
 ```
 
 Connect your app to `postgresql://postgres:<POSTGRES_PASSWORD>@localhost:5433/hybriddb`.
@@ -61,6 +62,36 @@ Know its limits:
 
 The rehearser reads your data, so it is a separate program that never talks to the model.
 
+## Applying a change
+
+Nothing changes your tables until you run `make apply ID=<advice>`. It works only for a plain index whose
+rehearsal passed in the last 24 hours. It then:
+
+1. watches your traffic for `HYBRIDDB_WATCH_S` seconds (default 30);
+2. builds the index without blocking writes;
+3. watches for the same time again;
+4. keeps the index, or removes it.
+
+The index is kept only if all of these hold:
+
+- at least 50 matching reads ran both before and after;
+- those reads got at least 20% and 0.1 ms per call faster, and none got clearly slower;
+- the queries actually used the new index;
+- the read time saved is more than the write time added.
+
+With too little traffic it says so and leaves the index in place until `make check` can judge it.
+`make undo ID=<advice>` removes it at any time, and `make changes` shows the history.
+A removed suggestion is dismissed, so it is not offered again.
+
+To try it on the demo, run `make traffic` in a second terminal first.
+
+Know its limits:
+
+- Before and after are measured one after the other, not side by side. Other load can change the result.
+- Only one-table `SELECT`s with `=` filters count as matching reads.
+- Write cost is compared only for statements that still write about as many rows each.
+- Without traffic just before the build, the "before" figures come from all recorded history.
+
 ## Risk levels
 
 | Level | Meaning |
@@ -100,7 +131,7 @@ The model you choose affects which suggestions appear. It does not affect what i
 
 | Path | Contents |
 |---|---|
-| `agent/` | The agent (collector, rules, model client) and the rehearser |
+| `agent/` | The agent (collector, rules, model client), the rehearser and the applier |
 | `extension/` | The `hybriddb` PostgreSQL extension |
 | `docker/` | Image, start script, first-time setup |
 | `demo/`, `failure_lab/` | Scenarios that try to break it |

@@ -45,6 +45,19 @@ One entry per run. Keep failed runs.
 - Conclusion: passed. A second suggestion, with `INCLUDE (total)`, disappeared before rehearsal because the model
   did not repeat it. The smaller-index step was therefore not exercised.
 
+## 2026-12-28: first apply in the container (not yet run)
+
+- Commit:
+- Question: does a verified index also help live traffic, and can it be taken back?
+- Pass condition (written before the run): with `make traffic` running, `make apply` keeps the index on
+  `shop.orders(customer_id)`; `make undo` then removes it and no index starting `hybriddb_` remains.
+- Keep or remove rule (fixed before the run): at least 50 matching reads before and after; at least 20% and
+  0.1 ms per call faster; no query more than 1.2 times and 0.5 ms slower; the index is used; read time saved
+  exceeds write time added.
+- Setup: PostgreSQL 18 image, 200,000 rows, `demo/traffic.sql`, 30 s windows.
+- Runs and results:
+- Conclusion:
+
 ## YYYY-MM-DD: name
 
 - Commit:

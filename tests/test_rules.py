@@ -1,6 +1,7 @@
 import unittest
 
 from hybriddb_agent.collector import redact
+from hybriddb_applier.measure import delta, judge_live, kind_of, pair
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -160,6 +161,47 @@ class AdviceLifecycleTests(unittest.TestCase):
         self.assertIn("7 days", reason_to_close(sql, self.TABLES, [], 8, 7))
         other = "CREATE INDEX i ON shop.orders USING btree (total, customer_id)"
         self.assertIsNone(reason_to_close(sql, self.TABLES, [other], 1, 7))
+
+
+class ApplyTests(unittest.TestCase):
+    ACTION = parse_action("CREATE INDEX ON shop.orders (customer_id)")
+    READ = "SELECT sum(total) FROM shop.orders WHERE customer_id = $1"
+    WRITE = "INSERT INTO shop.orders (customer_id) VALUES ($1)"
+
+    def row(self, query, calls, total_ms, rows=None):
+        return {"query": query, "calls": calls, "total_ms": total_ms, "rows": calls if rows is None else rows}
+
+    def judge(self, after_read_ms, after_write_ms=0.1, used=True, calls=100):
+        before = {"r": self.row(self.READ, 100, 600.0), "w": self.row(self.WRITE, 100, 10.0)}
+        after = {"r": self.row(self.READ, calls, after_read_ms * calls),
+                 "w": self.row(self.WRITE, 100, after_write_ms * 100)}
+        reads, writes, _ = pair(before, after, self.ACTION)
+        return judge_live(reads, writes, used)[0]
+
+    def test_which_statements_count(self):
+        self.assertEqual(kind_of(self.READ, self.ACTION), "read")
+        self.assertEqual(kind_of(self.WRITE, self.ACTION), "write")
+        self.assertIsNone(kind_of("SELECT * FROM shop.orders WHERE total = $1", self.ACTION))
+        self.assertIsNone(kind_of("INSERT INTO shop.orders_old VALUES ($1)", self.ACTION))
+
+    def test_kept_only_if_it_helps_the_real_traffic(self):
+        self.assertEqual(self.judge(0.1), "kept")
+        self.assertEqual(self.judge(5.9), "removed")
+        self.assertEqual(self.judge(9.0), "removed")
+        self.assertEqual(self.judge(0.1, used=False), "removed")
+        self.assertEqual(self.judge(0.1, after_write_ms=20.0), "removed")
+
+    def test_too_little_traffic_decides_nothing(self):
+        self.assertIsNone(self.judge(0.1, calls=10))
+
+    def test_counters_are_compared_as_growth(self):
+        grown = delta({"a": self.row("q", 15, 30.0)}, {"a": self.row("q", 10, 20.0)})
+        self.assertEqual((grown["a"]["calls"], grown["a"]["total_ms"]), (5, 10.0))
+
+    def test_writes_of_a_different_size_are_not_compared(self):
+        before = {"w": self.row(self.WRITE, 1, 900.0, rows=200_000)}
+        after = {"w": self.row(self.WRITE, 50, 20.0, rows=1000)}
+        self.assertEqual(pair(before, after, self.ACTION)[1:], ([], 1))
 
 
 if __name__ == "__main__":

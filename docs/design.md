@@ -31,6 +31,7 @@ A hung or crashed model call therefore cannot take the database down.
 |---|---|---|---|
 | Agent | No (granted nothing) | Yes | No |
 | Rehearser | Yes | No | Only in the copy, rebuilt from parsed parts |
+| Applier | Statistics only | No | One verified index, when a person runs it |
 
 The rehearser runs each replayed query as the role that first ran it, so a query cannot gain rights in the copy.
 The copy is made with `pg_basebackup`, because `CREATE DATABASE ... TEMPLATE` refuses a database in use.
@@ -41,7 +42,7 @@ The copy is made with `pg_basebackup`, because `CREATE DATABASE ... TEMPLATE` re
 |---|---|---|
 | 1. Advise (built) | Observe, record, suggest | Advice judged correct on several workloads |
 | 2. Rehearse (first version) | Try a change on a full clone with replayed traffic | Bad changes reliably rejected |
-| 3. Apply | Run level 1 and 2 changes, with automatic rollback | Rollback tested under load |
+| 3. Apply (first version) | Build one verified index on request, remove it if it does not help | Rollback tested under load |
 | 4. Reshape | Level 3 changes, moved over in stages (expand and contract) | Old and new proven to give the same results |
 
 Level 4 always needs a person.
