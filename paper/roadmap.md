@@ -10,11 +10,13 @@ get through, and which good ones are stopped by mistake?
 
 - [x] Hard cases, with the truth measured and its uncertainty shown
 - [x] Each check on its own (rehearsal alone, live check alone), and both together
-- [ ] Run that on PostgreSQL 18 and log it
+- [x] Run that on PostgreSQL 18 and log it
 - [ ] Many more cases, including ones not written after seeing a failure
 - [ ] Standard benchmarks (for example TPC-H and the Join Order Benchmark); needs replay of queries with joins
 - [ ] At least three models of different strength
-- [ ] Existing methods as baselines: the planner's estimate alone, and an existing index tool
+- [x] Baseline: the planner's estimate alone (built; not yet run on PostgreSQL 18)
+- [ ] Baseline: an existing index tool
+- [ ] Measure what the real database pays before a wrong index is removed (time and write cost)
 - [ ] Repeat on a second machine
 - [ ] Read the closest work in full and check that the question is still open
 - [ ] Choose the journal

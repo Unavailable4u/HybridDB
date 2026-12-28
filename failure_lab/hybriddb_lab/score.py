@@ -24,12 +24,17 @@ def label(low: float, high: float, margin: float = MARGIN) -> str:
     return "unclear"
 
 
-def decisions(verdict: str | None, live: str | None, alone: str | None = None) -> dict:
-    """True means the policy leaves the index in place. "alone" is the live check's result without rehearsal."""
+def decisions(verdict: str | None, live: str | None, alone: str | None = None,
+              estimate: float | None = None) -> dict:
+    """True means the policy leaves the index in place. "alone" is the live check's result without rehearsal,
+    "estimate" the planner's cost with the index over without."""
     verified = verdict == "verified"
     # A change still being watched has not been removed, so the index is there.
     there = ("kept", "watching")
-    result = {"do nothing": False, "apply directly": True, "rehearse only": verified}
+    result = {"do nothing": False, "apply directly": True}
+    if estimate is not None:
+        result["planner estimate"] = estimate <= 1 - SYSTEM_MARGIN
+    result["rehearse only"] = verified
     if alone is not None:
         result["apply and watch"] = alone in there
     result["rehearse and watch"] = verified and live in there
@@ -86,6 +91,8 @@ def stops(records: list[dict]) -> dict:
         found = []
         if r["verdict"] == "rejected":
             found.append(("rehearsal", rule(r["rehearsal"])))
+        if r.get("decisions", {}).get("planner estimate") is False:
+            found.append(("planner", "too little gain"))
         if r.get("alone") == "removed":
             found.append(("live check", rule(r["alone_reason"])))
         for key in found:
@@ -104,6 +111,8 @@ def built_for_nothing(record: dict, policy: str) -> bool:
         if not record["decisions"]["rehearse only"]:
             return False
         truth = record.get("truth_tried", truth)
+    elif policy == "planner estimate" and not record["decisions"][policy]:
+        return False
     return truth["label"] in ("hurts", "no difference")
 
 

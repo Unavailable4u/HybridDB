@@ -254,6 +254,14 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual((got["rehearse only"], got["apply and watch"], got["rehearse and watch"]),
                          (False, True, False))
 
+    def test_the_planner_estimate_is_a_policy_of_its_own(self):
+        kept = {"decisions": decisions("rejected", None, "removed", 0.01), "truth": {"label": "hurts"}}
+        self.assertTrue(kept["decisions"]["planner estimate"])
+        self.assertTrue(built_for_nothing(kept, "planner estimate"))
+        refused = {"decisions": decisions("verified", "kept", "kept", 0.95), "truth": {"label": "hurts"}}
+        self.assertFalse(built_for_nothing(refused, "planner estimate"))
+        self.assertEqual(judged(refused, "planner estimate"), "right")
+
     def test_results_are_given_at_both_lines(self):
         record = {"truth": {"low": 0.82, "high": 0.88, "label": "helps"}}
         self.assertEqual(relabel(record, 0.20)["truth"]["label"], "no difference")

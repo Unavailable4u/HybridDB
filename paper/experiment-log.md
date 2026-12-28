@@ -218,9 +218,9 @@ One entry per run. Keep failed runs.
 - Conclusion: in these eight cases rehearsal changed a final result only in write_heavy, and there the live check
   had not yet had its say.
 
-## 2026-12-29: does rehearsal still matter once the live check has enough traffic? (not yet run)
+## 2026-12-29: does rehearsal still matter once the live check has enough traffic?
 
-- Commit:
+- Commit: b0c948d
 - Question: in a write-heavy case, does the live check alone reach the same decision when it watches long enough?
 - Changes: new case `write_steady`. write_heavy cannot answer this, as its inserts grow the table during a long
   watch until the index starts to pay. In the new case the writes update rows in place. `WATCH=` sets the watch
@@ -231,6 +231,29 @@ One entry per run. Keep failed runs.
   building the index and carrying it while watching, not a better decision.
 - Setup: `make experiment CASE=write_steady`, then the same with `WATCH=150`. 3 runs each.
 - One trial run of each in the container, after the predictions, to see that they run. Not a result.
+- Runs and results: 6 case runs, none failed. 10 s (`paper/results/20261229-020256.jsonl`): the live check could
+  not judge in 3 of 3 (5 matching reads, 50 needed) and the index stayed. 150 s
+  (`paper/results/20261229-020519.jsonl`): it removed the index in 3 of 3 for write cost (reads saved 1.3 to 1.4 s,
+  writes added 4.9 to 6.9 s). Rehearsal rejected it in 6 of 6. The index truly hurt in 5 runs (1.19 to 1.28) and
+  was unclear in 1 (1.14, interval from 1.096).
+- Predictions held.
+- Conclusion: with enough traffic the live check alone reached rehearsal's decision. What rehearsal added here was
+  not a better decision but an earlier one, made away from the real database: without it, the index sat there
+  through 150 s of watching while writes paid for it. One case, written for this question.
+
+## 2026-12-29: the planner's estimate as a baseline (not yet run)
+
+- Commit:
+- Question: how far does the simplest common method get, going only by PostgreSQL's estimated query cost?
+- Changes: a sixth policy, "planner estimate". On the fresh database the experiment builds the suggested index,
+  compares the estimated cost of 50 of the observed reads with and without it, and drops it. It keeps the index
+  if the cost is at least 20% lower. It gets the real values the application asked for, which rehearsal does not.
+- Predictions (written before any run of this code): it keeps the index in every case but common_only, where the
+  one key asked for is too common for the index to be used. So it is wrong on write_heavy, write_steady and
+  reads_stop, as it knows nothing of write cost or of reads stopping, and it misses nothing: it is right in
+  reads_pause, where the live check is wrong.
+- Setup: `make experiment`, 9 cases, 3 runs.
+- One trial run in the container, after the predictions, to see that it runs. Not a result.
 - Runs and results:
 - Conclusion:
 

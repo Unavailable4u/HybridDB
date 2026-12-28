@@ -22,7 +22,8 @@ Each is run on its own and both together.
 ### Measures
 
 For each policy: right, kept a useless or harmful index, missed a helpful one, unclear, and indexes built on the
-real database for no gain. For each rule: what it stopped rightly and wrongly. The line for "helps" is reported at both 10% and 20%.
+real database for no gain. For each rule: what it stopped rightly and wrongly. Still to add: what the real
+database pays in time and write cost before a wrong index is removed. The line for "helps" is reported at both 10% and 20%.
 
 ### Compare against
 

@@ -58,8 +58,9 @@ paired timings of the later traffic with and without the index, and a 95% bootst
 A change "helps" if the whole interval is at least 10% faster, "hurts" if at least 10% slower, "no difference"
 if it lies inside those lines, and otherwise "unclear".
 
-Five policies are compared: do nothing, apply directly, rehearse only, apply and watch (the live check without
-rehearsal), and rehearse and watch. Scores are reported with the line at 10% and again at 20%.
+Six policies are compared: do nothing, apply directly, planner estimate, rehearse only, apply and watch (the live
+check without rehearsal), and rehearse and watch. Planner estimate stands for advisors that go by PostgreSQL's
+estimated query cost: it keeps the index if the estimate for 50 reads like the observed ones falls by 20%. Scores are reported with the line at 10% and again at 20%.
 
 ## Limits of this method
 

@@ -188,6 +188,22 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
             "ratios": [round(r, 3) for r in ratios], "label": score.label(low, high)}
 
 
+def planner_estimate(case: Case, run: int, action: logic.Action) -> float:
+    """The planner's total cost for reads like the observed ones, with the index over without. An advisor that
+    only asks the planner goes by this. The planner counts no cost for keeping an index up to date."""
+    rng = random.Random(3000 + run)
+    reads = [statement(case.observed, "read", rng) for _ in range(50)]
+    with connect(DATABASE) as conn:
+        def cost() -> float:
+            return sum(conn.execute(sql.SQL("EXPLAIN (FORMAT JSON) ") + read).fetchone()
+                       ["QUERY PLAN"][0]["Plan"]["Total Cost"] for read in reads)
+        without = cost()
+        conn.execute(action.sql("lab_estimate"))
+        with_index = cost()
+        conn.execute("DROP INDEX lab.lab_estimate")
+    return with_index / without
+
+
 def add_advice(conn, advice: Advice) -> int:
     return conn.execute(
         """INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
@@ -236,6 +252,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
                                   case.suggestion))
     action = logic.parse(advice.suggested_sql)
     record["candidate"] = advice.suggested_sql
+    record["estimate"] = round(planner_estimate(case, run, action), 4)
 
     with connect(DATABASE) as conn:
         number = add_advice(conn, advice)
@@ -277,7 +294,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
     else:
         change = live_alone(admin, case, run, advice, watch_s)
         record["alone"], record["alone_reason"] = change["status"], change["reason"]
-    record["decisions"] = score.decisions(verdict, record["live"], record["alone"])
+    record["decisions"] = score.decisions(verdict, record["live"], record["alone"], record["estimate"])
     return record
 
 
