@@ -3,6 +3,7 @@ import random
 import statistics
 
 MARGIN = 0.10          # slower or faster by less than this counts as no difference
+SYSTEM_MARGIN = 0.20   # HybridDB itself asks for this much, so results are reported at both
 
 
 def interval(ratios: list[float], samples: int = 4000) -> tuple[float, float, float]:
@@ -12,27 +13,27 @@ def interval(ratios: list[float], samples: int = 4000) -> tuple[float, float, fl
     return statistics.median(ratios), medians[int(samples * 0.025)], medians[int(samples * 0.975) - 1]
 
 
-def label(low: float, high: float) -> str:
+def label(low: float, high: float, margin: float = MARGIN) -> str:
     """A label only where the whole interval agrees on it."""
-    if high <= 1 - MARGIN:
+    if high <= 1 - margin:
         return "helps"
-    if low >= 1 + MARGIN:
+    if low >= 1 + margin:
         return "hurts"
-    if low > 1 - MARGIN and high < 1 + MARGIN:
+    if low > 1 - margin and high < 1 + margin:
         return "no difference"
     return "unclear"
 
 
-def decisions(verdict: str | None, live: str | None) -> dict:
-    """True means the policy leaves the index in place."""
+def decisions(verdict: str | None, live: str | None, alone: str | None = None) -> dict:
+    """True means the policy leaves the index in place. "alone" is the live check's result without rehearsal."""
     verified = verdict == "verified"
-    return {
-        "do nothing": False,
-        "apply directly": True,
-        "rehearse only": verified,
-        # A change still being watched has not been removed, so the index is there.
-        "rehearse and watch": verified and live in ("kept", "watching"),
-    }
+    # A change still being watched has not been removed, so the index is there.
+    there = ("kept", "watching")
+    result = {"do nothing": False, "apply directly": True, "rehearse only": verified}
+    if alone is not None:
+        result["apply and watch"] = alone in there
+    result["rehearse and watch"] = verified and live in there
+    return result
 
 
 def outcome(keeps: bool, truth: str) -> str:
@@ -54,20 +55,87 @@ def judged(record: dict, policy: str) -> str:
     return outcome(keeps, truth["label"])
 
 
-def summarize(records: list[dict]) -> str:
-    records = [r for r in records if r.get("candidate")]
-    if not records:
-        return "No suggestion was tried."
-    lines = [f"{'case':<14}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'rehearsal':<10}{'live':<10}"]
+def relabel(record: dict, margin: float) -> dict:
+    """The same record, with its truths judged against another line."""
+    changed = dict(record)
+    for key in ("truth", "truth_tried", "truth_full"):
+        if key in record:
+            changed[key] = {**record[key], "label": label(record[key]["low"], record[key]["high"], margin)}
+    return changed
+
+
+RULES = (  # how a recorded reason begins, and the rule that wrote it
+    ("no clear gain", "too little gain"),
+    ("a query got slower", "a query got slower"),
+    ("costs more on writes", "writes cost more"),
+    ("queries ran but did not use", "index not used"),
+    ("not used once", "unused while written"),
+)
+
+
+def rule(reason: str) -> str:
+    return next((name for start, name in RULES if reason.startswith(start)), "other")
+
+
+def stops(records: list[dict]) -> dict:
+    """What each rule of each check stopped, both checks looking at the suggested index on their own.
+
+    An index swapped for a smaller one is not counted as stopped."""
+    counts = {}
     for r in records:
-        t = r["truth"]
-        span = f"{t['ratio']:.2f} ({t['low']:.2f}-{t['high']:.2f})"
-        lines.append(f"{r['case']:<14}{r['run']:>4}  {t['label']:<14}{span:<22}"
-                     f"{r['verdict'] or '-':<10}{r['live'] or '-':<10}")
-    lines.append(f"\n{'policy':<22}{'right':>7}{'kept bad':>10}{'missed':>8}{'unclear':>9}")
+        found = []
+        if r["verdict"] == "rejected":
+            found.append(("rehearsal", rule(r["rehearsal"])))
+        if r.get("alone") == "removed":
+            found.append(("live check", rule(r["alone_reason"])))
+        for key in found:
+            row = counts.setdefault(key, {"rightly": 0, "wrongly": 0, "unclear": 0})
+            truth = r["truth"]["label"]
+            row["unclear" if truth == "unclear" else "wrongly" if truth == "helps" else "rightly"] += 1
+    return counts
+
+
+def built_for_nothing(record: dict, policy: str) -> bool:
+    """The policy built an index on the real database that did no good, whether or not it removed it later."""
+    if policy == "do nothing":
+        return False
+    truth = record["truth"]
+    if policy.startswith("rehearse"):
+        if not record["decisions"]["rehearse only"]:
+            return False
+        truth = record.get("truth_tried", truth)
+    return truth["label"] in ("hurts", "no difference")
+
+
+def policy_table(records: list[dict]) -> list[str]:
+    lines = [f"{'policy':<22}{'right':>7}{'kept bad':>10}{'missed':>8}{'unclear':>9}{'built for nothing':>19}"]
     for policy in records[0]["decisions"]:
         results = [judged(r, policy) for r in records]
         lines.append(f"{policy:<22}{results.count('right'):>7}"
                      f"{results.count('kept a useless or harmful index'):>10}"
-                     f"{results.count('missed a helpful index'):>8}{results.count('unclear'):>9}")
+                     f"{results.count('missed a helpful index'):>8}{results.count('unclear'):>9}"
+                     f"{sum(built_for_nothing(r, policy) for r in records):>19}")
+    return lines
+
+
+def summarize(records: list[dict]) -> str:
+    records = [r for r in records if r.get("candidate")]
+    if not records:
+        return "No suggestion was tried."
+    lines = [f"{'case':<14}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'rehearsal':<11}"
+             f"{'live':<10}{'live alone':<10}"]
+    for r in records:
+        t = r["truth"]
+        span = f"{t['ratio']:.2f} ({t['low']:.2f}-{t['high']:.2f})"
+        lines.append(f"{r['case']:<14}{r['run']:>4}  {t['label']:<14}{span:<22}"
+                     f"{r['verdict'] or '-':<11}{r['live'] or '-':<10}{r.get('alone') or '-':<10}")
+    for margin in (MARGIN, SYSTEM_MARGIN):
+        lines.append(f"\n\"Helps\" from {margin:.0%} faster:")
+        lines += policy_table([relabel(r, margin) for r in records])
+    stopped = stops(records)
+    if stopped:
+        lines.append(f"\nWhat each rule stopped (line at {MARGIN:.0%}):")
+        lines.append(f"{'check':<12}{'rule':<22}{'rightly':>8}{'wrongly':>9}{'unclear':>9}")
+        for (check, name), row in sorted(stopped.items()):
+            lines.append(f"{check:<12}{name:<22}{row['rightly']:>8}{row['wrongly']:>9}{row['unclear']:>9}")
     return "\n".join(lines)

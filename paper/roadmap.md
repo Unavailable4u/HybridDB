@@ -1,0 +1,34 @@
+# Roadmap
+
+Decided 2026-12-29: **two papers, in this order.** The product grows alongside both.
+Paper 2 is not dropped. It starts when paper 1 is submitted.
+
+## Paper 1 (now): what safety checks catch, and what they miss
+
+Question: when an index change is proposed for a live database, which bad changes does each check stop, which
+get through, and which good ones are stopped by mistake?
+
+- [x] Hard cases, with the truth measured and its uncertainty shown
+- [x] Each check on its own (rehearsal alone, live check alone), and both together
+- [ ] Run that on PostgreSQL 18 and log it
+- [ ] Many more cases, including ones not written after seeing a failure
+- [ ] Standard benchmarks (for example TPC-H and the Join Order Benchmark); needs replay of queries with joins
+- [ ] At least three models of different strength
+- [ ] Existing methods as baselines: the planner's estimate alone, and an existing index tool
+- [ ] Repeat on a second machine
+- [ ] Read the closest work in full and check that the question is still open
+- [ ] Choose the journal
+- [ ] Write
+
+## Paper 2 (next): changing a live database's structure safely
+
+Question: can a table's structure be changed by an agent's proposal with no lost or wrong data and no noticeable
+downtime? This is the product's main goal.
+
+- [ ] Search earlier work on online schema migration and schema redesign
+- [ ] Propose a structure change from the workload
+- [ ] Rehearse it on a copy
+- [ ] Move data in stages while old queries keep working (compare with or build on pgroll)
+- [ ] Show that old and new give the same answers
+- [ ] Undo at any point without losing new writes
+- [ ] Experiments for H1 to H3 in the [outline](outline.md)

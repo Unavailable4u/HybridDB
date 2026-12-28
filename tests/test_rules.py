@@ -3,7 +3,8 @@ import unittest
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, Mix
-from hybriddb_lab.score import decisions, interval, judged, label, outcome
+from hybriddb_lab.score import (built_for_nothing, decisions, interval, judged, label, outcome, relabel,
+                               rule, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -247,6 +248,30 @@ class ExperimentTests(unittest.TestCase):
         record["truth_full"] = {"label": "hurts"}        # watching moved on to the suggested index
         self.assertEqual(judged(record, "rehearse and watch"), "kept a useless or harmful index")
         self.assertEqual(judged(record, "rehearse only"), "right")
+
+    def test_live_check_alone_is_its_own_policy(self):
+        got = decisions("rejected", None, "watching")
+        self.assertEqual((got["rehearse only"], got["apply and watch"], got["rehearse and watch"]),
+                         (False, True, False))
+
+    def test_results_are_given_at_both_lines(self):
+        record = {"truth": {"low": 0.82, "high": 0.88, "label": "helps"}}
+        self.assertEqual(relabel(record, 0.20)["truth"]["label"], "no difference")
+        self.assertEqual(record["truth"]["label"], "helps")
+
+    def test_a_useless_build_counts_even_if_removed_later(self):
+        record = {"decisions": decisions("rejected", None, "removed"), "truth": {"label": "hurts"}}
+        self.assertTrue(built_for_nothing(record, "apply and watch"))
+        self.assertFalse(built_for_nothing(record, "rehearse and watch"))
+        self.assertFalse(built_for_nothing(record, "do nothing"))
+
+    def test_stops_are_counted_by_rule(self):
+        record = {"verdict": "rejected", "rehearsal": "costs more on writes than it saves. 7 ms to 1 ms",
+                  "alone": "removed", "alone_reason": "no clear gain: 12 ms to 12 ms", "truth": {"label": "helps"}}
+        counts = stops([record])
+        self.assertEqual(counts[("rehearsal", "writes cost more")]["wrongly"], 1)
+        self.assertEqual(counts[("live check", "too little gain")]["wrongly"], 1)
+        self.assertEqual(rule("not used once in 21 s"), "unused while written")
 
     def test_traffic_is_mixed_evenly(self):
         self.assertEqual(Mix(reads=2, writes=2).cycle(), ["read", "write", "read", "write"])

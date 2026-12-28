@@ -5,6 +5,8 @@ The goal is a database that can safely maintain and reshape itself.
 
 **Today it observes, advises and tries suggestions on a copy. It does not change your database's structure or data.**
 
+**Plan:** two research papers, then the product keeps growing from them. See the [roadmap](paper/roadmap.md).
+
 ## Quick start
 
 Needs Docker with the compose plugin, `make` and `openssl`.
@@ -110,7 +112,7 @@ make experiment MODEL=<model name>   # with another model from the same provider
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
 commands you use, then times the later traffic with and without the index, in pairs, to see what was really true. Where the
 timing is too noisy to tell, the run is marked unclear.
-Records are saved in `paper/results/`. It takes about twenty-five minutes for three runs and leaves your data alone,
+Records are saved in `paper/results/`. It takes about half an hour for three runs and leaves your data alone,
 but it loads the machine, so do not run it on a busy server.
 
 With a model, it receives the names, statistics and query shapes of the made-up experiment table.
@@ -159,6 +161,6 @@ The model you choose affects which suggestions appear. It does not affect what i
 | `docker/` | Image, start script, first-time setup |
 | `demo/`, `failure_lab/` | Scenarios that try to break it, and the experiment runner |
 | `docs/` | Design |
-| `paper/` | Research question, related work, experiment log |
+| `paper/` | Roadmap, outline, related work, method, experiment log |
 
 `make test` runs the unit tests.

@@ -183,6 +183,33 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
             "ratios": [round(r, 3) for r in ratios], "label": score.label(low, high)}
 
 
+def add_advice(conn, advice: Advice) -> int:
+    return conn.execute(
+        """INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
+           VALUES ('model', %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (advice.kind, advice.target, advice.title, advice.reason, advice.suggested_sql, advice.risk)
+    ).fetchone()["id"]
+
+
+def apply(case: Case, run: int, advice_id: int, watch_s: int) -> dict:
+    with Traffic(case.watched or case.later, run):
+        program("hybriddb_applier", "apply", str(advice_id), watch_s=watch_s)
+    with connect(DATABASE) as conn:
+        return conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def live_alone(admin, case: Case, run: int, advice: Advice, watch_s: int) -> dict:
+    """The live check by itself: a fresh database, no rehearsal, then the normal apply."""
+    build(admin, case, run)
+    observe(case, run)
+    with connect(DATABASE) as conn:
+        number = add_advice(conn, advice)
+        # The applier insists on a passed rehearsal, so this database is told there was one.
+        conn.execute("INSERT INTO hybriddb.rehearsals (advice_id, sql, verdict, summary, detail) "
+                     "VALUES (%s, %s, 'verified', 'skipped by the experiment', '{}')", (number, advice.suggested_sql))
+    return apply(case, run, number, watch_s)
+
+
 def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_s: int) -> dict:
     record = {"case": case.name, "trap": case.trap, "run": run, "watch_s": watch_s,
               "source": "model" if use_model else "fixed", "model": config.model if use_model else None,
@@ -206,11 +233,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
     record["candidate"] = advice.suggested_sql
 
     with connect(DATABASE) as conn:
-        number = conn.execute(
-            """INSERT INTO hybriddb.advice (source, kind, target, title, reason, suggested_sql, risk)
-               VALUES ('model', %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (advice.kind, advice.target, advice.title, advice.reason, advice.suggested_sql, advice.risk)
-        ).fetchone()["id"]
+        number = add_advice(conn, advice)
     program("hybriddb_rehearser", watch_s=watch_s)
     suggested = number
     with connect(DATABASE) as conn:
@@ -227,21 +250,15 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
             verdict, number, tried = "verified", winner["id"], logic.parse(winner["suggested_sql"])
             record["tried_instead"] = winner["suggested_sql"]
 
-    def apply(advice_id: int) -> dict:
-        with Traffic(case.watched or case.later, run):
-            program("hybriddb_applier", "apply", str(advice_id), watch_s=watch_s)
-        with connect(DATABASE) as conn:
-            return conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
-
     second = False
     if verdict == "verified":
-        change = apply(number)
+        change = apply(case, run, number, watch_s)
         # If the smaller index did not help, a person would follow the applier's hint and try the other one.
         second = (change["status"] == "removed" and tried != action
                   and not change["reason"].startswith("not used once"))
         if second:
             record["first_live_reason"] = change["reason"]
-            change = apply(suggested)
+            change = apply(case, run, suggested, watch_s)
         record["live"], record["live_reason"] = change["status"], change["reason"]
 
     record["truth"] = measure_truth(case, action, run)
@@ -249,7 +266,13 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
         record["truth_tried"] = measure_truth(case, tried, run)
     if second:
         record["truth_full"] = record["truth"]        # watching ended on the suggested index itself
-    record["decisions"] = score.decisions(verdict, record["live"])
+    # Last, as it starts the database again.
+    if record["verdict"] == "verified":          # the suggestion itself was watched first, so that is the same test
+        record["alone"], record["alone_reason"] = record["live"], record["live_reason"]
+    else:
+        change = live_alone(admin, case, run, advice, watch_s)
+        record["alone"], record["alone_reason"] = change["status"], change["reason"]
+    record["decisions"] = score.decisions(verdict, record["live"], record["alone"])
     return record
 
 

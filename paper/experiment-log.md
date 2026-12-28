@@ -179,6 +179,23 @@ One entry per run. Keep failed runs.
 - Conclusion: offering the other index fixes the case it was written for, which is not evidence that it helps
   elsewhere. The two lines must be one number, or both reported, fixed before the next experiments.
 
+## 2026-12-29: each check on its own
+
+- Commit:
+- Question: what does rehearsal add to the live check, and the live check to rehearsal?
+- Change to the experiment, not the system: a fifth policy, "apply and watch", which skips rehearsal. Where the
+  suggested index was not the one watched first, a fresh database is built, rehearsal is marked as passed there,
+  and the normal apply runs. The summary now scores at both 10% and 20%, and counts which rule stopped what.
+- Predictions (written before any run of this code): apply and watch decides as rehearse and watch in seven
+  cases. The exception is write_heavy, where too few reads run for the live check to judge, so the index stays.
+  In covering it keeps the suggested index at the first try. If so, rehearsal's only effect on a decision in
+  these cases is in write_heavy, whose truth has been unclear.
+- Added after one trial run in the container, so without a prediction: a count of indexes each policy built on
+  the real database for no gain.
+- Setup: `make experiment`, 8 cases, 3 runs.
+- Runs and results:
+- Conclusion:
+
 ## YYYY-MM-DD: name
 
 - Commit:

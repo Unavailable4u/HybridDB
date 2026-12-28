@@ -58,14 +58,15 @@ paired timings of the later traffic with and without the index, and a 95% bootst
 A change "helps" if the whole interval is at least 10% faster, "hurts" if at least 10% slower, "no difference"
 if it lies inside those lines, and otherwise "unclear".
 
-Four policies are compared: do nothing, apply directly, rehearse only, and rehearse and watch.
+Five policies are compared: do nothing, apply directly, rehearse only, apply and watch (the live check without
+rehearsal), and rehearse and watch. Scores are reported with the line at 10% and again at 20%.
 
 ## Limits of this method
 
 - Eight synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing
   failures, to test the fixes.
 - The same project wrote the system, the cases and the measure of truth.
-- "Helps" starts at 10% in the evaluation and at 20% in the system.
+- "Helps" starts at 10% in the evaluation's first table and at 20% in the system, so both are reported.
 - Traffic in rehearsal is made from sampled values, not recorded.
 - The live check has no statistical test, and other load can change its result.
 - Seconds of traffic stand in for a day when deciding that an index is unused.
