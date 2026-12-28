@@ -28,7 +28,7 @@ DATABASE = "hybriddb_lab"      # dropped and created again for every run
 ROLE = "lab_app"               # the pretend application
 MARK = "HybridDB experiment database"
 ROWS = 200_000
-ROUNDS = 5
+ROUNDS = 11
 
 
 def say(text: str) -> None:
@@ -148,7 +148,8 @@ class Traffic:
 
 
 def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
-    """Time the same later traffic with and without the index, in turns. Nothing here uses HybridDB's figures."""
+    """Time the same later traffic with and without the index, in pairs taken one right after the other.
+    Nothing here uses HybridDB's figures."""
     steps = case.later.cycle()
     while len(steps) < 40:
         steps += case.later.cycle()
@@ -159,6 +160,7 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
         for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
                                 "WHERE indrelid = 'lab.t'::regclass AND NOT indisprimary").fetchall():
             conn.execute(f"DROP INDEX {row['name']}")
+        conn.execute("CHECKPOINT")      # so writing out the loaded data does not fall inside some timings only
         for round_number in range(ROUNDS + 1):
             for indexed in ((False, True) if round_number % 2 else (True, False)):
                 if indexed:
@@ -172,8 +174,12 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
                         times[indexed].append((time.perf_counter() - started) * 1000)
                 if indexed:
                     conn.execute("DROP INDEX lab.lab_truth")
-    without, with_index = statistics.median(times[False]), statistics.median(times[True])
-    return {"without_ms": round(without, 2), "with_ms": round(with_index, 2), "label": score.label(without, with_index)}
+    ratios = [with_index / without for without, with_index in zip(times[False], times[True])]
+    ratio, low, high = score.interval(ratios)
+    return {"without_ms": round(statistics.median(times[False]), 2),
+            "with_ms": round(statistics.median(times[True]), 2),
+            "ratio": round(ratio, 3), "low": round(low, 3), "high": round(high, 3),
+            "ratios": [round(r, 3) for r in ratios], "label": score.label(low, high)}
 
 
 def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_s: int) -> dict:

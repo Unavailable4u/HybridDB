@@ -107,8 +107,9 @@ make experiment MODEL=<model name>   # with another model from the same provider
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
-commands you use, then times the later traffic with and without the index to see what was really true.
-Records are saved in `paper/results/`. It takes about ten minutes for three runs and leaves your data alone,
+commands you use, then times the later traffic with and without the index, in pairs, to see what was really true. Where the
+timing is too noisy to tell, the run is marked unclear.
+Records are saved in `paper/results/`. It takes about twenty minutes for three runs and leaves your data alone,
 but it loads the machine, so do not run it on a busy server.
 
 With a model, it receives the names, statistics and query shapes of the made-up experiment table.

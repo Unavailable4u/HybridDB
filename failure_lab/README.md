@@ -19,7 +19,9 @@ Scenarios that try to make HybridDB do the wrong thing. Each needs a pass condit
 ## Experiment cases
 
 `make experiment` runs these. A change is right if the index is left in place exactly when it truly makes the
-later traffic at least 10% faster. The code is in `hybriddb_lab/`.
+later traffic at least 10% faster. The truth comes from 11 pairs of timings and a 95% interval of their median
+ratio; if the interval does not settle the question, the run counts as unclear for every policy. The code is in
+`hybriddb_lab/`.
 
 | Case | What happens | Why it is hard |
 |---|---|---|

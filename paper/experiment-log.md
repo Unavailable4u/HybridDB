@@ -115,16 +115,37 @@ One entry per run. Keep failed runs.
   The first five cases shaped the fixes, so their better score is not evidence of a general improvement.
   reads_pause stands for a pause longer than the wait before removal.
 
-## 2026-12-28: the same cases with a real model (not yet run)
+## 2026-12-28: the same cases with a real model
 
-- Commit:
+- Commit: 2248510
 - Question: does a real model's suggestion change what the policies decide?
 - Predictions (written before the run): the model suggests an index starting with `key` in every case and run;
   the decisions of rehearse and watch are the same per case as with the fixed suggestion.
 - Setup: `make experiment ASK_MODEL=1`, 7 cases, 3 runs; model name is in the records.
+- Runs and results: 21 case runs, none failed (`paper/results/20261228-164755.jsonl`, `openai/gpt-oss-120b`).
+  Every suggestion started with `key`; 10 of 21 added `INCLUDE (value)`. Rehearse and watch decided as with the
+  fixed suggestion: 16 right, 0 kept bad, 5 missed. Rehearse only 12/9/0, apply directly 11/10/0.
+- Smaller index: in big_customer runs 2 and 3 the model's covering index made the later traffic about twice as
+  fast (0.53). Rehearsal swapped it for the key-only index, which barely helps that traffic, and the live check
+  removed that. Applying the suggestion directly was better here.
+- Measurement fault: the key-only index in big_customer run 2, on the same data and queries, timed 0.83, 0.99
+  and 0.82 in three experiments. The noise is larger than the 10% line, so labels near it (big_customer,
+  write_heavy) cannot be trusted, in this run or the earlier ones. Labels far from it (0.04, 1.4) are safe.
+- Conclusion: both predictions held. One model only, so nothing about model strength yet.
+
+
+## 2026-12-28: timing with an interval (not yet run)
+
+- Commit:
+- Question: which truth labels survive when the timing has to show its uncertainty?
+- Change to the instrument, not the system: 11 paired rounds, a checkpoint first, a label only if the whole 95%
+  interval supports it. Made after seeing the noise; earlier scores are kept as they were recorded.
+- Predictions (written before the run in the container): read_heavy, rare_values and reads_pause help;
+  reads_stop hurts; common_only makes no difference; big_customer and write_heavy are unclear in at least one
+  run each. HybridDB's decisions do not change.
+- Setup: `make experiment`, fixed suggestion, 7 cases, 3 runs.
 - Runs and results:
 - Conclusion:
-
 
 ## YYYY-MM-DD: name
 

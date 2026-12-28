@@ -3,7 +3,7 @@ import unittest
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, Mix
-from hybriddb_lab.score import decisions, judged, label, outcome
+from hybriddb_lab.score import decisions, interval, judged, label, outcome
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -222,7 +222,12 @@ class ApplyTests(unittest.TestCase):
 
 class ExperimentTests(unittest.TestCase):
     def test_truth_needs_a_clear_difference(self):
-        self.assertEqual([label(10, 8), label(10, 9.5), label(10, 12)], ["helps", "no difference", "hurts"])
+        self.assertEqual([label(0.7, 0.85), label(0.95, 1.05), label(1.2, 1.4), label(0.82, 0.99)],
+                         ["helps", "no difference", "hurts", "unclear"])
+        self.assertEqual(interval([1.2] * 11), (1.2, 1.2, 1.2))
+        middle, low, high = interval([0.8, 0.82, 0.85, 0.9, 0.95, 0.99, 1.0])
+        self.assertTrue(low <= middle == 0.9 <= high)
+        self.assertEqual(outcome(True, "unclear"), "unclear")
 
     def test_policies_are_scored_against_the_truth(self):
         kept = decisions("verified", "watching")
