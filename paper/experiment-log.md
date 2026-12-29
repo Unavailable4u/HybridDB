@@ -419,9 +419,9 @@ which showed more gain than the application's own traffic got.
   timing and is provisional**, including the live check's misses in big_customer and the grid, and how much
   rehearsal added.
 
-## 2026-12-29: all cases again, scored by the paced timing (not yet run)
+## 2026-12-29: all cases again, scored by the paced timing
 
-- Commit:
+- Commit: 49e7e30
 - Question: which of the earlier results stay when the truth is timed as the application sends its queries?
 - Predictions (written before any run of this code):
   1. Where the index took under half the time back to back, it still truly helps.
@@ -430,6 +430,45 @@ which showed more gain than the application's own traffic got.
   4. Rehearsal times its reads back to back, so rehearse only keeps more useless indexes than apply and watch.
 - One trial run of two cases in the container, after the predictions, to see that it runs. Not a result.
 - Setup: `make experiment`, then `make experiment GRID=1 WATCH=60`. 3 runs each.
+- Runs and results: 63 case runs, none failed (hard cases, 10 s watch: `paper/results/20261229-135846.jsonl`;
+  grid, 60 s watch: `paper/results/20261229-145556.jsonl`). Right / kept bad / missed / unclear / built for nothing:
+
+  | Policy | "Helps" from 10% | "Helps" from 20% |
+  |---|---|---|
+  | do nothing | 31/0/26/6/0 | 36/0/24/3/0 |
+  | apply directly | 26/31/0/6/31 | 24/36/0/3/36 |
+  | planner estimate | 36/21/0/6/21 | 36/24/0/3/24 |
+  | rehearse only | 37/20/0/6/20 | 38/22/0/3/22 |
+  | apply and watch | 50/3/4/6/31 | 51/6/3/3/36 |
+  | rehearse and watch | 53/0/4/6/20 | 57/0/3/3/22 |
+
+- The printed tables had one grid run as missed that its own row calls unclear (rounding when the label was
+  worked out again). Fixed; the table above is corrected.
+- Predictions: 1, 3 and 4 held. 2 held for the hard cases. In the grid the live check missed 1 at the 10% line
+  (20% share, 1 row, run 2: truly 0.80, seen live as a 19.6% gain, just under its 20%) and none at 20%.
+- With both checks no useless or harmful index was kept. The 3 that watching alone kept were write-heavy cases
+  where 10 s gave it too few reads to judge. In the grid, at 60 s, both did the same.
+- Rehearsal alone kept about as many bad indexes as the planner estimate (20 and 21). It times reads back to back
+  and makes traffic from sampled values; which of the two matters is not separated.
+- In one grid run rehearsal passed an index on write cost by 148 ms against 145 ms. It was truly 56% slower, and
+  the live check removed it.
+- The live check's other misses are reads_pause (3 runs): in seconds, a pause and a stop look the same.
+- Conclusion: in these cases the live check is what stops bad indexes. Rehearsal covers it when traffic is too
+  thin to judge, and cuts builds that do no good from 31 to 20. The cases were made to attack the checks, on one
+  table and one machine, so the counts say nothing about how often each happens in use.
+
+## 2026-12-29: how the gap between queries changes what an index is worth (not yet run)
+
+- Commit:
+- Question: does the share of time an index saves change steadily with the gap, and where?
+- Instrument: `make experiment GAPS=1` measures only the truth, for four cases, with 0, 5, 20, 50 and 200 ms
+  between statements. Every other run takes the gaps in reverse order.
+- Seen already, so not predictions: the index saves more back to back than at 50 ms in three of these cases.
+- Predictions (written before any run of this code):
+  1. In grid_share00_rows1 the index takes under 0.2 of the time at every gap.
+  2. In the other three, its share never falls by more than 0.05 from one gap to the next larger one.
+  3. At 200 ms it is within 0.10 of the share at 50 ms.
+- One trial run of one case in the container, after the predictions, to see that it runs. Not a result.
 - Runs and results:
 - Conclusion:
 

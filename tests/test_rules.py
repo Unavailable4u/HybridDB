@@ -3,7 +3,7 @@ import unittest
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, GRID, Mix, grid_case
-from hybriddb_lab.score import (built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
+from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
@@ -274,6 +274,16 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(case.name, "grid_share20_rows1000")
         self.assertEqual(case.later.write_key_sql, case.key_sql)
         self.assertEqual(case.later.key(None), 0)
+
+    def test_a_label_worked_out_again_is_the_same_label(self):
+        got = compare([100.0] * 11, [90.04] * 11)
+        self.assertEqual(got["label"], label(got["low"], got["high"]))
+
+    def test_the_gap_table_shows_each_run(self):
+        truth = {"without_ms": 400.0, "with_ms": 200.0, "statements": 40, "ratio": 0.5}
+        records = [{"study": "gap", "case": "big_customer", "run": r, "gap_ms": 5, "truth": truth} for r in (1, 2)]
+        line = gap_table(records).splitlines()[1].split()
+        self.assertEqual(line, ["big_customer", "5", "10.00", "5.00", "0.50", "0.50"])
 
     def test_results_are_given_at_both_lines(self):
         record = {"truth": {"low": 0.82, "high": 0.88, "label": "helps"}}

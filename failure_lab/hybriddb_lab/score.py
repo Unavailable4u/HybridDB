@@ -28,7 +28,8 @@ def compare(without: list[float], with_index: list[float]) -> dict:
     """Timings taken in pairs, as ratios with their interval and label."""
     ratios = [after / before for before, after in zip(without, with_index)]
     ratio, low, high = interval(ratios)
-    return {"ratio": round(ratio, 3), "low": round(low, 3), "high": round(high, 3),
+    # The ends are kept fine, so a label worked out again from the record is the same label.
+    return {"ratio": round(ratio, 3), "low": round(low, 6), "high": round(high, 6),
             "ratios": [round(r, 3) for r in ratios], "label": label(low, high)}
 
 
@@ -159,7 +160,8 @@ def summarize(records: list[dict]) -> str:
                      f"{second_cell(t):<14}")
     for margin in (MARGIN, SYSTEM_MARGIN):
         lines.append(f"\n\"Helps\" from {margin:.0%} faster:")
-        lines += policy_table([relabel(r, margin) for r in records])
+        # At its own line a record keeps its label: older records hold rounded ends that can tip one over.
+        lines += policy_table(records if margin == MARGIN else [relabel(r, margin) for r in records])
     if any("back_to_back" in r["truth"] for r in records):
         lines.append("\nScores time the traffic with the application's gaps. A star: back to back, the label would differ.")
     stopped = stops(records)
@@ -168,4 +170,21 @@ def summarize(records: list[dict]) -> str:
         lines.append(f"{'check':<12}{'rule':<22}{'rightly':>8}{'wrongly':>9}{'unclear':>9}")
         for (check, name), row in sorted(stopped.items()):
             lines.append(f"{check:<12}{name:<22}{row['rightly']:>8}{row['wrongly']:>9}{row['unclear']:>9}")
+    return "\n".join(lines)
+
+
+def gap_table(records: list[dict]) -> str:
+    """How much of the time the index takes, at each gap the application might leave between statements."""
+    found = {}
+    for r in records:
+        if r.get("study") == "gap" and "truth" in r:
+            found.setdefault((r["case"], r["gap_ms"]), []).append(r["truth"])
+    if not found:
+        return "Nothing was measured."
+    wide = max(14, max(len(case) for case, _ in found) + 2)
+    lines = [f"{'case':<{wide}}{'gap ms':>7}{'ms without':>12}{'ms with':>9}   share with the index, run by run"]
+    for (case, gap), truths in sorted(found.items()):
+        per = [sum(t[key] / t["statements"] for t in truths) / len(truths) for key in ("without_ms", "with_ms")]
+        lines.append(f"{case:<{wide}}{gap:>7}{per[0]:>12.2f}{per[1]:>9.2f}   "
+                     + "  ".join(f"{t['ratio']:.2f}" for t in truths))
     return "\n".join(lines)

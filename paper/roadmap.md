@@ -17,8 +17,8 @@ get through, and which good ones are stopped by mistake?
 - [ ] At least three models of different strength
 - [x] Baseline: the planner's estimate alone
 - [x] Settle which timing the experiment scores by: the application's own pacing
-- [ ] Run all cases again with that timing
-- [ ] Vary the gap between queries and see how the value of an index changes
+- [x] Run all cases again with that timing ([findings](findings.md))
+- [ ] Vary the gap between queries and see how the value of an index changes (built, not yet run)
 - [ ] Make rehearsal time its reads the way the application sends them
 - [ ] Baseline: an existing index tool
 - [ ] Measure what the real database pays before a wrong index is removed (time and write cost)

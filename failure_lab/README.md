@@ -30,6 +30,8 @@ output marks where it would give another label.
 `make experiment GRID=1` runs a grid instead: the asked key holds 0%, 5%, 20% or 50% of the rows, and 1, 1000 or
 10000 rows are updated for each read. Nothing changes after rehearsal, so it maps where each check goes wrong.
 
+`make experiment GAPS=1` only measures the truth, for four cases, with 0, 5, 20, 50 and 200 ms between queries.
+
 Six policies are scored: do nothing, apply directly, planner estimate (keep the index if PostgreSQL's estimated
 cost for the observed reads falls by 20%), rehearse only, apply and watch (no rehearsal), and rehearse and watch. A column counts indexes built on the real database for no gain, even if removed later.
 They are scored twice, with "faster" starting at 10% and at 20%. A last table counts what

@@ -30,6 +30,8 @@ MARK = "HybridDB experiment database"
 ROWS = 200_000
 PAUSE_S = 0.05                              # the gap the application leaves between statements
 ROUNDS = 11
+GAPS_MS = (0, 5, 20, 50, 200)              # for the study of how the gap changes what an index is worth
+GAP_CASES = ("grid_share00_rows1", "grid_share05_rows1", "grid_share20_rows1", "big_customer")
 
 
 def say(text: str) -> None:
@@ -155,7 +157,7 @@ class Traffic:
             raise RuntimeError(f"the traffic stopped: {self.error}")
 
 
-def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
+def measure_truth(case: Case, action: logic.Action, run: int, gap_s: float = PAUSE_S) -> dict:
     """Time the same later traffic with and without the index, in pairs taken one right after the other, sending
     it as the application does, with its gaps. A back-to-back timing is recorded too. Nothing here uses
     HybridDB's figures."""
@@ -184,21 +186,22 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
                         times[indexed].append((time.perf_counter() - started) * 1000)
                 conn.execute("VACUUM ANALYZE lab.t")
                 if round_number:                  # the same batch, sent as the application sends it: this one scores
-                    paced[indexed].append(paced_time(conn, batch))
+                    paced[indexed].append(paced_time(conn, batch, gap_s))
                 if indexed:
                     conn.execute("DROP INDEX lab.lab_truth")
     return {"without_ms": round(statistics.median(paced[False]), 2),
             "with_ms": round(statistics.median(paced[True]), 2),
+            "statements": len(batch),
             **score.compare(paced[False], paced[True]),
             "back_to_back": score.compare(times[False], times[True])}
 
 
-def paced_time(conn, batch: list) -> float:
+def paced_time(conn, batch: list, gap_s: float) -> float:
     """Each statement of the batch after the application's usual gap, the gaps not counted. Rolled back."""
     spent = 0.0
     with conn.transaction(force_rollback=True):
         for query in batch:
-            time.sleep(PAUSE_S)
+            time.sleep(gap_s)
             started = time.perf_counter()
             conn.execute(query)
             spent += time.perf_counter() - started
@@ -315,11 +318,25 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
     return record
 
 
+def gap_study(admin, case: Case, run: int):
+    """Only the truth, at several gaps: no rehearsal and no apply. Every other run takes the gaps backwards, so
+    that a machine slowly changing speed does not look like the gap's doing."""
+    build(admin, case, run)
+    action = logic.parse(case.suggestion)
+    for gap in (GAPS_MS if run % 2 else GAPS_MS[::-1]):
+        say(f"    gap {gap} ms")
+        yield {"study": "gap", "case": case.name, "run": run, "gap_ms": gap,
+               "server": admin.execute("SHOW server_version").fetchone()["server_version"],
+               "truth": measure_truth(case, action, run, gap / 1000)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="hybriddb_lab")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--case", action="append", choices=[c.name for c in CASES + GRID])
     parser.add_argument("--grid", action="store_true", help="run the grid of cases instead of the hard cases")
+    parser.add_argument("--gaps", action="store_true",
+                        help="measure what an index is worth at several gaps between statements")
     parser.add_argument("--ask-model", action="store_true", help="test the configured model's suggestions")
     parser.add_argument("--watch", type=int, default=10, help="seconds the applier watches, before and after")
     options = parser.parse_args()
@@ -327,8 +344,8 @@ def main() -> int:
     if options.ask_model and not config.api_key:
         say("No LLM_API_KEY is set, so there is no model to ask.")
         return 2
-    if options.case:
-        cases = [c for c in CASES + GRID if c.name in options.case]
+    if options.case or options.gaps:
+        cases = [c for c in CASES + GRID if c.name in (options.case or GAP_CASES)]
     else:
         cases = GRID if options.grid else CASES
     records = []
@@ -346,18 +363,21 @@ def main() -> int:
                 for case in cases:
                     say(f"run {run}/{options.runs}  {case.name}: {case.trap}")
                     try:
-                        record = one_run(admin, case, run, config, options.ask_model, options.watch)
+                        found = (gap_study(admin, case, run) if options.gaps
+                                 else [one_run(admin, case, run, config, options.ask_model, options.watch)])
+                        for record in found:
+                            records.append(record)
+                            print(json.dumps(record), flush=True)
                     except (psycopg.Error, RuntimeError, OSError) as error:
                         # A failed run is a result too, and is written down.
-                        record = {"case": case.name, "run": run, "error": str(error)[:800]}
+                        records.append({"case": case.name, "run": run, "error": str(error)[:800]})
+                        print(json.dumps(records[-1]), flush=True)
                         say(f"    failed: {error}")
-                    records.append(record)
-                    print(json.dumps(record), flush=True)
         finally:
             drop_database(admin)
             admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(ROLE)))
             own.close()
-    say("\n" + score.summarize(records))
+    say("\n" + (score.gap_table(records) if options.gaps else score.summarize(records)))
     failed = sum("error" in r for r in records)
     if failed:
         say(f"{failed} run(s) failed; see the records.")
