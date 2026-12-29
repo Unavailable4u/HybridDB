@@ -72,37 +72,63 @@ def table_info(conn, action: logic.Action) -> dict | None:
         (action.schema, action.table)).fetchone()
 
 
+def execute(statement: str, row: tuple) -> sql.Composable:
+    call = sql.SQL(statement)
+    if row:
+        call += sql.SQL("({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
+    return call
+
+
+def runs(conn, query: str, row: tuple) -> bool:
+    """Whether the recorded text can be run again. Some are not valid once their constants are taken out."""
+    try:
+        conn.execute("PREPARE hybriddb_check AS " + query.rstrip("; \n"))
+    except psycopg.Error:
+        return False
+    try:
+        conn.execute(execute("EXPLAIN EXECUTE hybriddb_check", row))
+        return True
+    except psycopg.Error:
+        return False
+    finally:
+        conn.execute("DEALLOCATE hybriddb_check")
+
+
+def guess(conn, table: sql.Identifier, columns: list[str]) -> tuple[list, list]:
+    """Two samples of values from the table, for a query whose real ones are not known."""
+    if not columns:
+        return [()], [()]
+    wanted = sql.SQL(", ").join(sql.SQL("{} AS {}").format(sql.Identifier(c), sql.Identifier(f"p{i}"))
+                                for i, c in enumerate(columns))
+    present = sql.SQL(" AND ").join(sql.SQL("{} IS NOT NULL").format(sql.Identifier(c)) for c in set(columns))
+    def values(statement: str) -> list:
+        sample = conn.execute(sql.SQL(statement).format(wanted, table, present, sql.Literal(SAMPLES))).fetchall()
+        return [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
+    conn.execute("SELECT setseed(0.42)")
+    rows = values("SELECT {} FROM {} WHERE {} ORDER BY random() LIMIT {}")
+    # Picking rows favours common values. Picking from distinct values finds the rare ones too.
+    return rows, values("SELECT * FROM (SELECT DISTINCT {} FROM {} WHERE {}) d ORDER BY random() LIMIT {}")
+
+
 def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[dict], real: dict) -> list[dict]:
     """The application's own queries on this table, with values to run them with: the ones it really sent where
     a sample of them was logged, and otherwise values taken from the table."""
     found = []
     table = sql.Identifier(action.schema, action.table)
     for statement in statements:
-        columns = logic.bind_columns(statement["query"], action.schema, action.table)
-        if columns is None or not set(columns) <= set(info["columns"]):
-            continue
+        sent = (real.get(statement["id"])
+                if logic.reads_table(statement["query"], action.schema, action.table) else None)
         try:
-            conn = copy.as_role(statement["rolname"])
-            rows = spread = [()]
-            if columns:
-                wanted = sql.SQL(", ").join(sql.SQL("{} AS {}").format(sql.Identifier(c), sql.Identifier(f"p{i}"))
-                                            for i, c in enumerate(columns))
-                present = sql.SQL(" AND ").join(sql.SQL("{} IS NOT NULL").format(sql.Identifier(c))
-                                                for c in set(columns))
-                conn.execute("SELECT setseed(0.42)")
-                sample = conn.execute(sql.SQL("SELECT {} FROM {} WHERE {} ORDER BY random() LIMIT {}").format(
-                    wanted, table, present, sql.Literal(SAMPLES))).fetchall()
-                rows = [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
-                # Picking rows favours common values. Picking from distinct values finds the rare ones too.
-                sample = conn.execute(sql.SQL(
-                    "SELECT * FROM (SELECT DISTINCT {} FROM {} WHERE {}) d ORDER BY random() LIMIT {}").format(
-                    wanted, table, present, sql.Literal(SAMPLES))).fetchall()
-                spread = [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
-            if columns and statement["id"] in real:
-                sent = real[statement["id"]]
-                found.append({**statement, "rows": sent, "spread": sent, "real": True})
-            elif rows:
-                found.append({**statement, "rows": rows, "spread": spread, "real": False})
+            if sent:            # real values: any SELECT can be run again, ranges and joins included
+                if runs(copy.as_role(statement["rolname"]), statement["query"], sent[0]):
+                    found.append({**statement, "rows": sent, "spread": sent, "real": True})
+            else:               # guessing values needs to know which column each one belongs to
+                columns = logic.bind_columns(statement["query"], action.schema, action.table)
+                if columns is None or not set(columns) <= set(info["columns"]):
+                    continue
+                rows, spread = guess(copy.as_role(statement["rolname"]), table, columns)
+                if rows:
+                    found.append({**statement, "rows": rows, "spread": spread, "real": False})
         except psycopg.Error:
             continue          # a role that cannot log in or cannot read the table
         if len(found) == 5:
@@ -119,9 +145,7 @@ def run_times(copy: Copy, query: dict, rows: list) -> float:
         conn.execute("PREPARE hybriddb_try AS " + query["query"].rstrip("; \n"))
         for round_number in range(ROUNDS + 1):
             for number, row in enumerate(rows):
-                call = sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE hybriddb_try")
-                if row:
-                    call += sql.SQL("({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
+                call = execute("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE hybriddb_try", row)
                 plan = conn.execute(call).fetchone()["QUERY PLAN"]
                 if round_number:          # the first round only warms the cache
                     times[number].append(plan[0]["Execution Time"])

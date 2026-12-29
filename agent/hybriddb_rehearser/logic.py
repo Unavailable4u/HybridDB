@@ -103,6 +103,20 @@ def bind_columns(query: str, schema: str, table: str) -> list[str] | None:
     return columns
 
 
+def reads_table(query: str, schema: str, table: str) -> bool:
+    """A SELECT that takes rows from the table, alone or with others."""
+    q = " ".join(query.split())
+    name = rf'(?:"?{re.escape(schema)}"?\.)?"?{re.escape(table)}"?(?![\w."$])'
+    return bool(re.match(r"select\b", q, re.IGNORECASE)
+                and re.search(rf"(?:\bfrom|\bjoin|,)\s*(?:only\s+)?{name}", q, re.IGNORECASE))
+
+
+def looks_up(query: str, column: str) -> bool:
+    """Whether the query filters, joins, groups or sorts by a column of this name."""
+    q = " ".join(query.split())
+    return bool(re.search(rf'\b(?:where|on|by)\b.*(?<![\w$])"?{re.escape(column)}"?(?![\w$])', q, re.IGNORECASE))
+
+
 def per_call(times: list[list[float]], real: bool) -> float:
     """One query's time, from the timings of each value tried.
 

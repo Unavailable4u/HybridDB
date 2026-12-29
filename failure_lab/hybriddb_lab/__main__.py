@@ -22,7 +22,7 @@ from hybriddb_agent.rules import Advice
 from hybriddb_rehearser import logic, values
 
 from . import score
-from .cases import CASES, GRID, Case, Mix
+from .cases import CASES, GRID, REGIONS, SHAPES, SMALL_KEYS, Case, Mix, read_sql
 
 DATABASE = "hybriddb_lab"      # dropped and created again for every run
 ROLE = "lab_app"               # the pretend application
@@ -78,11 +78,16 @@ def build(admin, case: Case, run: int) -> None:
         conn.execute("VACUUM ANALYZE lab.t")
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA lab TO {}").format(role))
         conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON lab.t TO {}").format(role))
+        if "join" in (case.observed.read, case.later.read):
+            conn.execute("CREATE TABLE lab.c (id int PRIMARY KEY, region int NOT NULL)")
+            conn.execute(f"INSERT INTO lab.c SELECT g, g % {REGIONS} FROM generate_series(1, {SMALL_KEYS}) AS g")
+            conn.execute("VACUUM ANALYZE lab.c")
+            conn.execute(sql.SQL("GRANT SELECT ON lab.c TO {}").format(role))
 
 
 def statement(mix: Mix, step: str, rng: random.Random) -> sql.Composable:
     if step == "read":
-        return sql.SQL("SELECT count(*), sum(value) FROM lab.t WHERE key = {}").format(sql.Literal(mix.key(rng)))
+        return sql.SQL(read_sql(mix, rng))
     if mix.in_place:
         first = rng.randrange(1, ROWS - mix.write_rows)
         key = sql.SQL(mix.write_key_sql) if mix.write_key_sql else sql.Literal(mix.key(rng) or 1)
@@ -340,7 +345,7 @@ def gap_study(admin, case: Case, run: int):
 def main() -> int:
     parser = argparse.ArgumentParser(prog="hybriddb_lab")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=[c.name for c in CASES + GRID])
+    parser.add_argument("--case", action="append", choices=[c.name for c in CASES + GRID + SHAPES])
     parser.add_argument("--grid", action="store_true", help="run the grid of cases instead of the hard cases")
     parser.add_argument("--gaps", action="store_true",
                         help="measure what an index is worth at several gaps between statements")
@@ -354,7 +359,7 @@ def main() -> int:
         say("No LLM_API_KEY is set, so there is no model to ask.")
         return 2
     if options.case or options.gaps:
-        cases = [c for c in CASES + GRID if c.name in (options.case or GAP_CASES)]
+        cases = [c for c in CASES + GRID + SHAPES if c.name in (options.case or GAP_CASES)]
     else:
         cases = GRID if options.grid else CASES
     records = []

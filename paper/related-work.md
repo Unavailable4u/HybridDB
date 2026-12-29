@@ -10,9 +10,13 @@ summary. Check every statement below against the source.
 |---|---|---|---|
 | [Das et al., Azure SQL auto-indexing, SIGMOD 2019](https://15799.courses.cs.cmu.edu/spring2022/papers/23-systems5/das-sigmod2019.pdf) | Uses database copies for experiments | Yes: statistical test on before and after figures, automatic revert | Parts |
 | [Chakkappen et al., Oracle Automatic Indexing, PVLDB 2025](https://www.vldb.org/pvldb/vol18/p4924-chakkappen.pdf) | Yes, on production with the index hidden; no copy | Keeps earlier plans for queries that got slower | Parts |
-| [Yadav et al., AIM, arXiv 2605.31406](https://arxiv.org/abs/2605.31406) | Yes, on a copy with replayed production traffic | Yes: a detector flags indexes that cause regressions | Parts |
+| [Yadav et al., AIM, ICDE 2023](https://arxiv.org/abs/2605.31406) | Yes, on a copy with replayed production traffic | Yes: a detector flags indexes that cause regressions | Parts |
 
 All three weigh or catch the cost to writes, and all three work on indexes, not on the shape of tables.
+
+**Checked 2026-12-30, through a summary tool, not a full reading:** none of the three was found to report how many
+bad indexes each of its checks catches or misses, or to compare the system with a check removed. Azure gives one
+figure for all reverts together. This must be confirmed by reading them.
 
 - Azure reports that about 11% of its automated actions were reverted (figure from 2018).
 - Azure already names our `reads_pause` problem: a query that runs rarely, such as a weekly report, can be
@@ -28,6 +32,16 @@ HybridDB's index loop is **not new**, and in two places it is weaker than the wo
 
 It differs in being a small open PostgreSQL container with the agent inside it, which is useful engineering but
 not by itself a research result.
+
+## Estimates against measured time
+
+That the planner's estimate can keep an index that makes queries slower is well known; our planner figures are
+no finding of their own.
+
+| Work | Why it matters here | Seen |
+|---|---|---|
+| Ding et al., AI Meets AI, SIGMOD 2019 | Learns from executions to avoid index regressions | No |
+| [Siddiqui and Wu, index tuning overview, arXiv 2308.13641](https://arxiv.org/abs/2308.13641) | Surveys regressions and verifying as tuning goes | Parts |
 
 ## Tools
 

@@ -486,9 +486,9 @@ which showed more gain than the application's own traffic got.
   big_customer run the index "helps" at the 10% line back to back and makes no difference at 5 ms and above.
   One machine.
 
-## 2026-12-30: rehearsal with the values the application really sent (not yet run)
+## 2026-12-30: rehearsal with the values the application really sent
 
-- Commit:
+- Commit: 2ed746c
 - What led to it: the records of the full paced run show why rehearsal alone kept 20 bad indexes. In 11 it tried
   values the application never asks for (common_only, and the grid with a 20% or 50% key), and reported a large
   gain from them. In 9 the traffic changed after rehearsal (reads_stop, big_customer, covering). In none was
@@ -510,6 +510,44 @@ which showed more gain than the application's own traffic got.
   captured real values and rejected, verified and rejected them. For those three these are not predictions.
 - What will flatter it: in most cases the later traffic asks for the same kind of values as the observed traffic.
 - Setup: `make values-on`, `make experiment`, `make experiment GRID=1 WATCH=60`. 3 runs each.
+- Runs and results: 63 case runs, none failed (hard cases: `paper/results/20261230-015754.jsonl`; grid:
+  `paper/results/20261230-025712.jsonl`). Right / kept bad / missed / unclear / built for nothing:
+
+  | Policy | "Helps" from 10% | "Helps" from 20% |
+  |---|---|---|
+  | do nothing | 29/0/25/9/0 | 38/0/23/2/0 |
+  | apply directly | 25/29/0/9/29 | 23/38/0/2/38 |
+  | planner estimate | 37/17/0/9/17 | 35/26/0/2/26 |
+  | rehearse only | 46/6/1/10/6 | 50/11/0/2/11 |
+  | apply and watch | 49/2/3/9/29 | 51/7/3/2/38 |
+  | rehearse and watch | 50/0/4/9/6 | 58/0/3/2/11 |
+
+- Prediction 1 held: 63 of 63 used real values.
+- Prediction 2 held: the 6 bad indexes rehearse only kept are reads_stop (3), covering (2) and big_customer (1).
+  The 11 caused by guessed values are gone. The other change from 9 to 6 is not the method: in three of those
+  runs the truth came out unclear this time.
+- **Prediction 3 failed at the 10% line**: rehearse only missed one useful index (grid_share20_rows1, run 1).
+  Rehearsal saw it 19.5% faster and the truth was 19% faster, under the system's own 20% line. At the 20% line it
+  missed none. The live check removed indexes of the same case in runs 2 and 3, so the line is what decides.
+- Prediction 4 held: no bad index kept, 4 missed, 6 built for nothing. The 4 are reads_pause (3) and the run above.
+- "Rehearse and watch" has fewer right than in the last run (50 against 53) only because more truths are unclear
+  (9 against 6). The two runs were on different days and are not paired.
+- Conclusion: with real values and unchanged traffic, rehearsal alone made about as good a decision as the live
+  check alone, and built far less for nothing (6 against 29 at 10%). It cannot see traffic that changes later;
+  there the live check is still needed. Most of these cases keep their traffic the same, which flatters it.
+
+## 2026-12-30: ranges and joins (not yet run)
+
+- Commit:
+- Question: with real values, do the two checks still work when a read is a range of keys or a join?
+- Change: a query with logged values is replayed whatever its form. The live check counts a SELECT that reads the
+  table and searches by the indexed column. Three new cases: range_narrow, range_wide (40% of the rows), join.
+- Predictions (written before any run of this code):
+  1. Rehearsal replays all three, verifies range_narrow and join, and rejects range_wide.
+  2. The live check keeps the index in range_narrow and join, and removes it in range_wide.
+  3. The truth is "helps" for range_narrow and join, and not "helps" for range_wide.
+- Setup: `make values-on`, `make experiment CASE="range_narrow range_wide join"`. 3 runs.
+- One trial run of each case in the container, after the predictions, to see that they run. Not a result.
 - Runs and results:
 - Conclusion:
 

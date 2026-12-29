@@ -57,9 +57,9 @@ before and after each suggestion, and deletes the copy.
 Know its limits:
 
 - Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
-- Only one-table `SELECT`s with `=` filters are replayed, one at a time, not your traffic as a whole.
-- Unless you turn on real values (below), the values are guessed from the table: two samples are tried, common
-  values and less common ones, and a gain in either passes. That can pass an index your queries never benefit
+- `SELECT`s are replayed one at a time, not your traffic as a whole.
+- Unless you turn on real values (below), only one-table `SELECT`s with `=` filters are replayed, with values
+  guessed from the table: two samples are tried, common values and less common ones, and a gain in either passes. That can pass an index your queries never benefit
   from, which the live check in `make apply` then has to catch.
 - Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.
 - For a multi-column index, the smaller versions are tried too and offered if they pass.
@@ -75,7 +75,7 @@ make values-on             # samples 1% of statements; RATE=0.1 for 10%. Restart
 make values-off            # stops, and deletes the samples
 ```
 
-With this on, rehearsal replays values your application really sent. Know what it stores: PostgreSQL writes the
+With this on, rehearsal replays values your application really sent, and can also try ranges and joins. Know what it stores: PostgreSQL writes the
 sampled statements **with their values** to log files inside the database volume, kept about a week. Writes and any
 other statement can be among them, including ones with passwords. The files are readable only by the database's own
 system user, so the agent and the model cannot read them. It is off unless you turn it on. While it is on, server
@@ -110,7 +110,7 @@ To try it on the demo, run `make traffic` in a second terminal first.
 Know its limits:
 
 - Before and after are measured one after the other, not side by side. Other load can change the result.
-- Only one-table `SELECT`s with `=` filters count as matching reads.
+- A matching read is a `SELECT` on the table that filters, joins, groups or sorts by the first indexed column.
 - Write cost is compared only for statements that still write about as many rows each.
 - Without traffic just before the build, the "before" figures come from all recorded history.
 - A report that runs less often than `HYBRIDDB_PATIENCE_S` can lose its index between runs.

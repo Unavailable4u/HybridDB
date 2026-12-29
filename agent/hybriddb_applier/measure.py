@@ -1,7 +1,8 @@
 """Did a change help the live traffic? No database needed. The rules here were fixed before the first run."""
 import re
 
-from hybriddb_rehearser.logic import Action, bind_columns, judge, since, weigh_writes
+from hybriddb_rehearser.logic import (Action, bind_columns, judge, looks_up, reads_table, since,
+                                     weigh_writes)
 
 MIN_CALLS = 50          # matching reads needed both before and after
 MIN_ROWS = 1000         # rows written that make an unused index a real cost
@@ -12,6 +13,8 @@ def kind_of(query: str, action: Action) -> str | None:
     columns = bind_columns(query, action.schema, action.table)
     if columns is not None:
         return "read" if action.key_names[0].lower() in columns else None
+    if reads_table(query, action.schema, action.table):     # a range or a join
+        return "read" if looks_up(query, action.key_names[0]) else None
     table = rf'(?:"?{re.escape(action.schema)}"?\.)?"?{re.escape(action.table)}"?(?![\w."$])'
     writes = rf'\s*(?:insert\s+into|update(?:\s+only)?|delete\s+from(?:\s+only)?)\s+{table}'
     return "write" if re.match(writes, query, re.IGNORECASE) else None

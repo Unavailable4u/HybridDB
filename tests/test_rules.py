@@ -1,12 +1,13 @@
 import json
 import os
+import random
 import tempfile
 import unittest
 from datetime import datetime, timezone
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
-from hybriddb_lab.cases import CASES, GRID, Mix, grid_case
+from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
@@ -14,7 +15,7 @@ from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import Advice, check, classify_risk
 from hybriddb_rehearser.values import Matcher, read as read_values
-from hybriddb_rehearser.logic import per_call, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
+from hybriddb_rehearser.logic import looks_up, per_call, reads_table, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -180,6 +181,35 @@ class RealValueTests(unittest.TestCase):
         times = [[1.0], [1.0], [10.0]]
         self.assertEqual(per_call(times, real=True), 4.0)
         self.assertEqual(per_call(times, real=False), 1.0)
+
+
+class RangeAndJoinTests(unittest.TestCase):
+    JOIN = "SELECT count(*) FROM lab.c JOIN lab.t ON t.key = c.id WHERE c.region = $1"
+    RANGE = "SELECT count(*) FROM lab.t\n WHERE key >= $1 AND key < $2"
+
+    def test_which_queries_read_the_table(self):
+        for query in (self.JOIN, self.RANGE, "SELECT 1 FROM lab.c, lab.t WHERE t.key = c.id", "select * from t"):
+            self.assertTrue(reads_table(query, "lab", "t"), query)
+        for query in ("SELECT 1 FROM lab.t2", "SELECT 1 FROM other.t", "DELETE FROM lab.t", "SELECT 1 FROM lab.c"):
+            self.assertFalse(reads_table(query, "lab", "t"), query)
+
+    def test_the_column_must_be_searched_by(self):
+        self.assertTrue(looks_up(self.JOIN, "key"))
+        self.assertTrue(looks_up("SELECT * FROM t ORDER BY key LIMIT $1", "key"))
+        self.assertFalse(looks_up("SELECT key FROM t WHERE id = $1", "key"))
+        self.assertFalse(looks_up("SELECT * FROM t WHERE monkey = $1", "key"))
+
+    def test_the_live_check_counts_ranges_and_joins(self):
+        action = parse_action("CREATE INDEX ON lab.t (key)")
+        self.assertEqual(kind_of(self.JOIN, action), "read")
+        self.assertEqual(kind_of(self.RANGE, action), "read")
+        self.assertIsNone(kind_of("SELECT count(*) FROM lab.t WHERE value > $1", action))
+
+    def test_the_new_cases_send_what_they_say(self):
+        texts = {case.name: read_sql(case.observed, random.Random(1)) for case in SHAPES}
+        self.assertIn("JOIN lab.t", texts["join"])
+        self.assertIn("key >= ", texts["range_narrow"])
+        self.assertIn("key >= ", texts["range_wide"])
 
 
 class AdviceLifecycleTests(unittest.TestCase):

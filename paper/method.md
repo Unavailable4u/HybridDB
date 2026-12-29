@@ -27,9 +27,10 @@ one standard form so that the same idea stays one entry.
 
 ## 3. Rehearse
 
-The rehearser takes a physical copy of the running database. It replays up to five one-table `SELECT`
-statements with equality filters, as the role that first ran each. It times each with `EXPLAIN ANALYZE` before
-and after the change. It also tries shorter versions of the index.
+The rehearser takes a physical copy of the running database. It replays up to five `SELECT` statements that
+read the table, as the role that first ran each. With guessed values these must be one-table statements with
+equality filters; with logged values they may also be ranges and joins. It times each with `EXPLAIN ANALYZE`
+before and after the change. It also tries shorter versions of the index.
 
 The values come from one of two places. If the owner has turned it on, PostgreSQL logs a sample of statements with
 their values, and the rehearser replays up to 20 of those logged for the query, taking the average over them. It

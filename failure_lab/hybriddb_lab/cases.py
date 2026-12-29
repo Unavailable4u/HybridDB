@@ -30,6 +30,7 @@ class Mix:
     key: Callable[[random.Random], int] = any_key
     in_place: bool = False      # writes update existing rows instead of adding new ones
     write_key_sql: str = ""      # the new key of each updated row, if not one key for the whole write
+    read: str = "point"          # what a read asks for: one key, a "range" or "wide_range" of keys, or a "join"
 
     def cycle(self) -> list[str]:
         """Reads and writes spread evenly, so no short stretch of traffic is all of one kind."""
@@ -102,6 +103,36 @@ GRID_WRITES = {                              # rows updated per read: the traffi
     1000: (Mix(reads=1, writes=1, write_rows=1000, in_place=True), 50),
     10000: (Mix(reads=1, writes=10, write_rows=1000, in_place=True), 10),
 }
+
+
+RANGE_KEYS = {"range": 10, "wide_range": 2000}      # how many keys a range covers, out of SMALL_KEYS
+REGIONS = 500                                       # of the small table a join starts from: 10 keys each
+
+
+def read_sql(mix: Mix, rng: random.Random) -> str:
+    """One read. Every part that varies is a number made here."""
+    if mix.read == "join":
+        return ("SELECT count(*), sum(t.value) FROM lab.c JOIN lab.t ON t.key = c.id "
+                f"WHERE c.region = {rng.randrange(REGIONS)}")
+    select = "SELECT count(*), sum(value) FROM lab.t WHERE "
+    if mix.read in RANGE_KEYS:
+        width = RANGE_KEYS[mix.read]
+        first = rng.randrange(1, SMALL_KEYS - width + 2)
+        return f"{select}key >= {first} AND key < {first + width}"
+    return f"{select}key = {int(mix.key(rng))}"
+
+
+def shape_case(name: str, trap: str, read: str) -> Case:
+    """Reads that are not a lookup of one key. Nothing changes after rehearsal."""
+    mix = replace(READ_HEAVY, read=read)
+    return Case(name, trap, UNIFORM, mix, mix, 20)
+
+
+SHAPES = [
+    shape_case("range_narrow", "reads ask for a narrow range of keys", "range"),
+    shape_case("range_wide", "reads ask for a range of keys that holds 40% of the rows", "wide_range"),
+    shape_case("join", "reads join a small table to this one", "join"),
+]
 
 
 def grid_case(share: float, rows: int) -> Case:
