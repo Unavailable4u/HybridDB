@@ -108,6 +108,7 @@ make experiment                      # nine hard cases, three runs each, with a 
 make experiment ASK_MODEL=1          # the same, with suggestions from your model
 make experiment MODEL=<model name>   # with another model from the same provider
 make experiment CASE=write_steady WATCH=150   # one case, watched for longer
+make experiment GRID=1 WATCH=60      # rows matched crossed with rows written, 12 cells; takes hours
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

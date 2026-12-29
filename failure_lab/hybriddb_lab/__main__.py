@@ -22,7 +22,7 @@ from hybriddb_agent.rules import Advice
 from hybriddb_rehearser import logic
 
 from . import score
-from .cases import CASES, Case, Mix
+from .cases import CASES, GRID, Case, Mix
 
 DATABASE = "hybriddb_lab"      # dropped and created again for every run
 ROLE = "lab_app"               # the pretend application
@@ -80,9 +80,10 @@ def statement(mix: Mix, step: str, rng: random.Random) -> sql.Composable:
         return sql.SQL("SELECT count(*), sum(value) FROM lab.t WHERE key = {}").format(sql.Literal(mix.key(rng)))
     if mix.in_place:
         first = rng.randrange(1, ROWS - mix.write_rows)
+        key = sql.SQL(mix.write_key_sql) if mix.write_key_sql else sql.Literal(mix.key(rng) or 1)
         return sql.SQL("UPDATE lab.t SET key = {}, value = (random() * 500)::numeric(10,2) "
                        "WHERE id >= {} AND id < {}").format(
-            sql.Literal(mix.key(rng) or 1), sql.Literal(first), sql.Literal(first + mix.write_rows))
+            key, sql.Literal(first), sql.Literal(first + mix.write_rows))
     return sql.SQL("INSERT INTO lab.t (key, value) SELECT {}, (random() * 500)::numeric(10,2) "
                    "FROM generate_series(1, {})").format(sql.Literal(mix.key(rng) or 1), sql.Literal(mix.write_rows))
 
@@ -310,7 +311,8 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
 def main() -> int:
     parser = argparse.ArgumentParser(prog="hybriddb_lab")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--case", action="append", choices=[c.name for c in CASES])
+    parser.add_argument("--case", action="append", choices=[c.name for c in CASES + GRID])
+    parser.add_argument("--grid", action="store_true", help="run the grid of cases instead of the hard cases")
     parser.add_argument("--ask-model", action="store_true", help="test the configured model's suggestions")
     parser.add_argument("--watch", type=int, default=10, help="seconds the applier watches, before and after")
     options = parser.parse_args()
@@ -318,7 +320,10 @@ def main() -> int:
     if options.ask_model and not config.api_key:
         say("No LLM_API_KEY is set, so there is no model to ask.")
         return 2
-    cases = [c for c in CASES if not options.case or c.name in options.case]
+    if options.case:
+        cases = [c for c in CASES + GRID if c.name in options.case]
+    else:
+        cases = GRID if options.grid else CASES
     records = []
     with connect("postgres") as admin:
         if not admin.execute("SELECT pg_try_advisory_lock(hashtext('hybriddb_lab')) AS ok").fetchone()["ok"]:

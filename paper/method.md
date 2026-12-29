@@ -62,6 +62,9 @@ Six policies are compared: do nothing, apply directly, planner estimate, rehears
 check without rehearsal), and rehearse and watch. Planner estimate stands for advisors that go by PostgreSQL's
 estimated query cost: it keeps the index if the estimate for 50 reads like the observed ones falls by 20%. Scores are reported with the line at 10% and again at 20%.
 
+A second set of cases is a grid: the share of rows the asked key holds, crossed with the rows updated for each
+read.
+
 ## Limits of this method
 
 - Nine synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing

@@ -2,7 +2,7 @@ import unittest
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
-from hybriddb_lab.cases import CASES, Mix
+from hybriddb_lab.cases import CASES, GRID, Mix, grid_case
 from hybriddb_lab.score import (built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, server_cell, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
@@ -269,6 +269,12 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(server_cell({"label": "helps", "server": near}), "0.88")
         self.assertEqual(server_cell({"label": "helps"}), "-")
 
+    def test_grid_updates_keep_the_share_of_each_key(self):
+        case = grid_case(0.2, 1000)
+        self.assertEqual(case.name, "grid_share20_rows1000")
+        self.assertEqual(case.later.write_key_sql, case.key_sql)
+        self.assertEqual(case.later.key(None), 0)
+
     def test_results_are_given_at_both_lines(self):
         record = {"truth": {"low": 0.82, "high": 0.88, "label": "helps"}}
         self.assertEqual(relabel(record, 0.20)["truth"]["label"], "no difference")
@@ -291,7 +297,8 @@ class ExperimentTests(unittest.TestCase):
     def test_traffic_is_mixed_evenly(self):
         self.assertEqual(Mix(reads=2, writes=2).cycle(), ["read", "write", "read", "write"])
         self.assertEqual(Mix(reads=20, writes=1).cycle().count("write"), 1)
-        self.assertEqual(len({c.name for c in CASES}), len(CASES))
+        self.assertEqual(len({c.name for c in CASES + GRID}), len(CASES) + len(GRID))
+        self.assertEqual(len(GRID), 12)
 
 
 if __name__ == "__main__":

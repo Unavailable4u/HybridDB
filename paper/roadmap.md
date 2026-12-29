@@ -11,7 +11,8 @@ get through, and which good ones are stopped by mistake?
 - [x] Hard cases, with the truth measured and its uncertainty shown
 - [x] Each check on its own (rehearsal alone, live check alone), and both together
 - [x] Run that on PostgreSQL 18 and log it
-- [ ] Many more cases, including ones not written after seeing a failure
+- [x] A grid of cases: rows matched crossed with rows written (built, not yet run)
+- [ ] Many more cases: other table sizes, several columns, ranges, joins
 - [ ] Standard benchmarks (for example TPC-H and the Join Order Benchmark); needs replay of queries with joins
 - [ ] At least three models of different strength
 - [x] Baseline: the planner's estimate alone

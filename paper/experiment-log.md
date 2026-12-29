@@ -319,9 +319,9 @@ One entry per run. Keep failed runs.
   experiment's timing of a batch sees more gain than a single read is not known. The speed moved little within
   this minute, so this run does not show how it moves between experiment runs.
 
-## 2026-12-29: a second way of measuring the truth (not yet run)
+## 2026-12-29: a second way of measuring the truth
 
-- Commit:
+- Commit: c8e928b
 - Question: does the truth near the lines depend on how the time is taken?
 - Change to the instrument, not the system: in each round the same batch is run again with `EXPLAIN ANALYZE`, and
   the server's execution times are added up. Scores still use the first way, the client's clock around the batch.
@@ -329,6 +329,33 @@ One entry per run. Keep failed runs.
   figure is at least 0.05 nearer to 1 than the client's.
 - One trial run in the container, after the prediction, to see that it runs. Not a result.
 - Setup: `make experiment CASE=big_customer`, 3 runs.
+- Runs and results: 3 runs, none failed (`paper/results/20261229-032835.jsonl`). The index took 0.76, 0.77 and
+  0.77 of the time by the client's clock, and 0.78, 0.78 and 0.76 by the server's. The labels agree. The live
+  check saw 0.89 to 0.90 and removed it each time.
+- **Wrong:** the server's figure is not nearer to 1.
+- Conclusion: the client's clock is not why the experiment sees more gain. Timing a batch gives 22% to 24%;
+  timing one read at a time gave 10% to 14%. The 20% line falls between them, so whether the live check is wrong
+  here depends on how the read is timed. Not settled, and left here.
+
+## 2026-12-29: a grid of cases (not yet run)
+
+- Commit:
+- Question: at what mix of rows matched and rows written does each check go wrong?
+- Why: the earlier cases were picked by hand to break particular checks. These 12 come from two values crossed,
+  though the two were chosen knowing where failures had appeared.
+- The grid: the key asked for holds 0% (keys spread evenly, about 40 rows each), 5%, 20% or 50% of the rows; 1,
+  1000 or 10000 rows are updated for each read. The traffic does not change after rehearsal. Each update draws
+  new keys the way the table was filled. The live check watches for 60 s, so that write-heavy cells get enough
+  reads.
+- Predictions (written before any run of this code):
+  1. At 1 row per read the index truly helps at 0%, 5% and 20%, and makes no difference at 50%.
+  2. At 10000 rows per read it truly hurts at 5%, 20% and 50%.
+  3. The planner estimate keeps the index at 0%, 5% and 20% however much is written.
+  4. At 50% with 1 row per read, rehearsal verifies the index from other keys' values, and the live check
+     removes it.
+  5. At 20% with 1 row per read, the live check removes an index that truly helps.
+- A trial of three cells in the container, after the predictions, to see that they run. Not a result.
+- Setup: `make experiment GRID=1 WATCH=60`, 12 cells, 3 runs.
 - Runs and results:
 - Conclusion:
 

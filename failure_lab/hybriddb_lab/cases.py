@@ -4,7 +4,7 @@ A step is either "read" (one SELECT with a key) or "write" (one statement that i
 repeats. "observed" is the traffic the suggestion and the rehearsal see. "later" is the traffic that runs
 once the change is made, and the one the truth is measured on."""
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 SMALL_KEYS = 5000
@@ -29,6 +29,7 @@ class Mix:
     write_rows: int = 0
     key: Callable[[random.Random], int] = any_key
     in_place: bool = False      # writes update existing rows instead of adding new ones
+    write_key_sql: str = ""      # the new key of each updated row, if not one key for the whole write
 
     def cycle(self) -> list[str]:
         """Reads and writes spread evenly, so no short stretch of traffic is all of one kind."""
@@ -92,3 +93,26 @@ CASES = [
     Case("write_steady", "like write_heavy, but the writes update rows, so the table holds its number of rows",
          UNIFORM, WRITE_STEADY, WRITE_STEADY, 10),
 ]
+
+# The grid: how many rows the asked key matches, crossed with how many rows are written for each read. Nothing
+# changes after rehearsal. Not part of a plain run.
+GRID_SHARES = (0.0, 0.05, 0.20, 0.50)        # part of the rows the asked key holds; 0 spreads the keys evenly
+GRID_WRITES = {                              # rows updated per read: the traffic, and how often it is observed
+    1: (Mix(reads=20, writes=1, write_rows=20, in_place=True), 10),
+    1000: (Mix(reads=1, writes=1, write_rows=1000, in_place=True), 50),
+    10000: (Mix(reads=1, writes=10, write_rows=1000, in_place=True), 10),
+}
+
+
+def grid_case(share: float, rows: int) -> Case:
+    mix, cycles = GRID_WRITES[rows]
+    key_sql = f"CASE WHEN random() < {share} THEN 0 ELSE {UNIFORM} END" if share else UNIFORM
+    # Updated rows get keys drawn as the table was filled, so the share of each key stays the same.
+    traffic = replace(mix, key=big_key if share else any_key, write_key_sql=key_sql)
+    percent = round(share * 100)
+    return Case(f"grid_share{percent:02d}_rows{rows}",
+                f"grid: the asked key holds {percent}% of the rows; rows updated per read: {rows}",
+                key_sql, traffic, traffic, cycles)
+
+
+GRID = [grid_case(share, rows) for share in GRID_SHARES for rows in GRID_WRITES]

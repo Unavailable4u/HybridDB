@@ -147,12 +147,14 @@ def summarize(records: list[dict]) -> str:
     records = [r for r in records if r.get("candidate")]
     if not records:
         return "No suggestion was tried."
-    lines = [f"{'case':<14}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'rehearsal':<11}"
+    wide = max(14, max(len(r["case"]) for r in records) + 2)
+    lines = [f"{'case':<{wide}}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'planner':<8}{'rehearsal':<11}"
              f"{'live':<10}{'live alone':<12}{'server time':<14}"]
     for r in records:
         t = r["truth"]
         span = f"{t['ratio']:.2f} ({t['low']:.2f}-{t['high']:.2f})"
-        lines.append(f"{r['case']:<14}{r['run']:>4}  {t['label']:<14}{span:<22}"
+        planner = {True: "keep", False: "no", None: "-"}[r.get("decisions", {}).get("planner estimate")]
+        lines.append(f"{r['case']:<{wide}}{r['run']:>4}  {t['label']:<14}{span:<22}{planner:<8}"
                      f"{r['verdict'] or '-':<11}{r['live'] or '-':<10}{r.get('alone') or '-':<12}"
                      f"{server_cell(t):<14}")
     for margin in (MARGIN, SYSTEM_MARGIN):
