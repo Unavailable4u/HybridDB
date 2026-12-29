@@ -2,6 +2,9 @@
 
 One entry per run. Keep failed runs.
 
+**Scores before 2026-12-29's paced-timing entry are provisional:** they judged indexes by back-to-back timing,
+which showed more gain than the application's own traffic got.
+
 ## 2026-12-27: first run with a real model
 
 - Commit: 00e60d8
@@ -391,9 +394,9 @@ One entry per run. Keep failed runs.
 - Conclusion: the index goes from helping to hurting as expected across the grid. How much rehearsal is worth
   here is the builds it avoids. The misses cannot be judged until the two ways of timing are reconciled.
 
-## 2026-12-29: timing the traffic the way it is sent (not yet run)
+## 2026-12-29: timing the traffic the way it is sent
 
-- Commit:
+- Commit: 6fdde2e
 - Question: does the experiment see more gain than the live check because it sends queries with no gap?
 - Change to the instrument, not the system: the second timing is now "paced". The same batch is timed statement by
   statement with the application's 50 ms gap before each, and the times are added up. It replaces the server's
@@ -403,6 +406,30 @@ One entry per run. Keep failed runs.
   If not, the gap is not why, and the difference lies in how the live check measures.
 - One trial run in the container, after the predictions, to see that it runs. Not a result.
 - Setup: `make experiment CASE="grid_share20_rows1 big_customer"`, 3 runs.
+- Runs and results: 6 case runs, none failed (`paper/results/20261229-124853.jsonl`). Share of the time with the
+  index, paced against back to back: grid_share20_rows1 0.89, 0.90, 0.89 against 0.62, 0.60, 0.64; big_customer
+  1.07, 1.06, 1.05 against 0.85, 0.88, 0.86.
+- Predictions held.
+- Conclusion: the gap between statements is why the experiment saw more gain than the live check. The same index on
+  the same data saves about 40% when reads follow each other at once and about 10% when they come 50 ms apart
+  (grid_share20_rows1). The live check, which watches the application's own traffic, agreed with the paced figure.
+  Why the gap matters this much is not known.
+- Decided after seeing this: the experiment scores by the paced timing from now on, as that is the traffic the
+  application sends; back to back is recorded beside it. **Every score above this entry came from back-to-back
+  timing and is provisional**, including the live check's misses in big_customer and the grid, and how much
+  rehearsal added.
+
+## 2026-12-29: all cases again, scored by the paced timing (not yet run)
+
+- Commit:
+- Question: which of the earlier results stay when the truth is timed as the application sends its queries?
+- Predictions (written before any run of this code):
+  1. Where the index took under half the time back to back, it still truly helps.
+  2. In the grid the live check misses nothing. In the hard cases it misses only reads_pause.
+  3. In big_customer, removing the index is right or the truth is unclear.
+  4. Rehearsal times its reads back to back, so rehearse only keeps more useless indexes than apply and watch.
+- One trial run of two cases in the container, after the predictions, to see that it runs. Not a result.
+- Setup: `make experiment`, then `make experiment GRID=1 WATCH=60`. 3 runs each.
 - Runs and results:
 - Conclusion:
 

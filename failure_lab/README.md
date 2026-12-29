@@ -23,8 +23,9 @@ later traffic at least 10% faster. The truth comes from 11 pairs of timings and 
 ratio; if the interval does not settle the question, the run counts as unclear for every policy. The code is in
 `hybriddb_lab/`.
 
-Each timing is also taken a second way, "paced": statement by statement with the application's gaps between
-them. It does not change the scores; a star in the output marks where it would give another label.
+The truth is timed as the application sends its queries, statement by statement with a 50 ms gap, as an index can
+save much more when queries follow each other at once. That back-to-back timing is recorded too; a star in the
+output marks where it would give another label.
 
 `make experiment GRID=1` runs a grid instead: the asked key holds 0%, 5%, 20% or 50% of the rows, and 1, 1000 or
 10000 rows are updated for each read. Nothing changes after rehearsal, so it maps where each check goes wrong.

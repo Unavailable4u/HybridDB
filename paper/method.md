@@ -55,6 +55,8 @@ table is written, that check removes it.
 
 Each case builds its own database, runs the same rehearser and applier, then measures the truth separately: 11
 paired timings of the later traffic with and without the index, and a 95% bootstrap interval of the median ratio.
+Statements are sent as the application sends them, 50 ms apart, and only their own time is counted. The same batch
+is also timed back to back and recorded, without scoring.
 A change "helps" if the whole interval is at least 10% faster, "hurts" if at least 10% slower, "no difference"
 if it lies inside those lines, and otherwise "unclear".
 
@@ -75,6 +77,6 @@ read.
 - The live check has no statistical test, and other load can change its result.
 - Seconds of traffic stand in for a day when deciding that an index is unused.
 - A short watch can end before the live check has enough reads; the index then stays.
-- Near the lines, how much an index helps depends on how it is timed. A second timing, with the application's gaps
-  between statements, is recorded beside the first.
+- How much an index helps depends on the gap between statements: in one case about 40% back to back and 10% at
+  50 ms. One gap is used. The rehearsal times its reads back to back.
 - One model has been tried.

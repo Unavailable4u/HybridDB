@@ -156,8 +156,9 @@ class Traffic:
 
 
 def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
-    """Time the same later traffic with and without the index, in pairs taken one right after the other.
-    Nothing here uses HybridDB's figures."""
+    """Time the same later traffic with and without the index, in pairs taken one right after the other, sending
+    it as the application does, with its gaps. A back-to-back timing is recorded too. Nothing here uses
+    HybridDB's figures."""
     steps = case.later.cycle()
     while len(steps) < 40:
         steps += case.later.cycle()
@@ -182,14 +183,14 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
                     if round_number:              # the first round only warms the cache
                         times[indexed].append((time.perf_counter() - started) * 1000)
                 conn.execute("VACUUM ANALYZE lab.t")
-                if round_number:                  # the same batch, sent as the application sends it
+                if round_number:                  # the same batch, sent as the application sends it: this one scores
                     paced[indexed].append(paced_time(conn, batch))
                 if indexed:
                     conn.execute("DROP INDEX lab.lab_truth")
-    return {"without_ms": round(statistics.median(times[False]), 2),
-            "with_ms": round(statistics.median(times[True]), 2),
-            **score.compare(times[False], times[True]),
-            "paced": score.compare(paced[False], paced[True])}
+    return {"without_ms": round(statistics.median(paced[False]), 2),
+            "with_ms": round(statistics.median(paced[True]), 2),
+            **score.compare(paced[False], paced[True]),
+            "back_to_back": score.compare(times[False], times[True])}
 
 
 def paced_time(conn, batch: list) -> float:

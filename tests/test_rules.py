@@ -4,7 +4,7 @@ from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.cases import CASES, GRID, Mix, grid_case
 from hybriddb_lab.score import (built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
-                               rule, paced_cell, stops)
+                               rule, second_cell, stops)
 from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
@@ -265,9 +265,9 @@ class ExperimentTests(unittest.TestCase):
     def test_two_ways_of_timing_are_set_side_by_side(self):
         near = compare([100.0] * 11, [88.0] * 11)
         self.assertEqual((near["ratio"], near["label"]), (0.88, "helps"))
-        self.assertEqual(paced_cell({"label": "helps", "paced": compare([100.0] * 11, [97.0] * 11)}), "0.97 *")
-        self.assertEqual(paced_cell({"label": "helps", "paced": near}), "0.88")
-        self.assertEqual(paced_cell({"label": "helps"}), "-")
+        self.assertEqual(second_cell({"label": "helps", "back_to_back": compare([100.0] * 11, [97.0] * 11)}), "0.97 *")
+        self.assertEqual(second_cell({"label": "helps", "back_to_back": near}), "0.88")
+        self.assertEqual(second_cell({"label": "helps"}), "-")
 
     def test_grid_updates_keep_the_share_of_each_key(self):
         case = grid_case(0.2, 1000)
