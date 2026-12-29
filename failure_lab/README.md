@@ -23,8 +23,8 @@ later traffic at least 10% faster. The truth comes from 11 pairs of timings and 
 ratio; if the interval does not settle the question, the run counts as unclear for every policy. The code is in
 `hybriddb_lab/`.
 
-Each timing is also taken a second way, adding up the server's own execution times. It does not change the
-scores; a star in the output marks where it would give another label.
+Each timing is also taken a second way, "paced": statement by statement with the application's gaps between
+them. It does not change the scores; a star in the output marks where it would give another label.
 
 `make experiment GRID=1` runs a grid instead: the asked key holds 0%, 5%, 20% or 50% of the rows, and 1, 1000 or
 10000 rows are updated for each read. Nothing changes after rehearsal, so it maps where each check goes wrong.

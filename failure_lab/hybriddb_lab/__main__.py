@@ -28,6 +28,7 @@ DATABASE = "hybriddb_lab"      # dropped and created again for every run
 ROLE = "lab_app"               # the pretend application
 MARK = "HybridDB experiment database"
 ROWS = 200_000
+PAUSE_S = 0.05                              # the gap the application leaves between statements
 ROUNDS = 11
 
 
@@ -140,7 +141,7 @@ class Traffic:
                 while not self.stop.is_set():
                     app.execute(statement(self.mix, steps[position % len(steps)], self.rng))
                     position += 1
-                    time.sleep(0.05)
+                    time.sleep(PAUSE_S)
         except psycopg.Error as error:
             self.error = error
 
@@ -163,7 +164,7 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
     rng = random.Random(2000 + run)
     batch = [statement(case.later, step, rng) for step in steps]
     times = {False: [], True: []}
-    server = {False: [], True: []}
+    paced = {False: [], True: []}
     with connect(DATABASE) as conn:
         for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
                                 "WHERE indrelid = 'lab.t'::regclass AND NOT indisprimary").fetchall():
@@ -181,21 +182,26 @@ def measure_truth(case: Case, action: logic.Action, run: int) -> dict:
                     if round_number:              # the first round only warms the cache
                         times[indexed].append((time.perf_counter() - started) * 1000)
                 conn.execute("VACUUM ANALYZE lab.t")
-                if round_number:                  # the same batch, timed by the server this time
-                    server[indexed].append(server_time(conn, batch))
+                if round_number:                  # the same batch, sent as the application sends it
+                    paced[indexed].append(paced_time(conn, batch))
                 if indexed:
                     conn.execute("DROP INDEX lab.lab_truth")
     return {"without_ms": round(statistics.median(times[False]), 2),
             "with_ms": round(statistics.median(times[True]), 2),
             **score.compare(times[False], times[True]),
-            "server": score.compare(server[False], server[True])}
+            "paced": score.compare(paced[False], paced[True])}
 
 
-def server_time(conn, batch: list) -> float:
-    """The server's own execution times for the batch, added up. Rolled back like the other timing."""
+def paced_time(conn, batch: list) -> float:
+    """Each statement of the batch after the application's usual gap, the gaps not counted. Rolled back."""
+    spent = 0.0
     with conn.transaction(force_rollback=True):
-        return sum(conn.execute(sql.SQL("EXPLAIN (ANALYZE, TIMING OFF, SUMMARY, FORMAT JSON) ") + query)
-                   .fetchone()["QUERY PLAN"][0]["Execution Time"] for query in batch)
+        for query in batch:
+            time.sleep(PAUSE_S)
+            started = time.perf_counter()
+            conn.execute(query)
+            spent += time.perf_counter() - started
+    return spent * 1000
 
 
 def planner_estimate(case: Case, run: int, action: logic.Action) -> float:

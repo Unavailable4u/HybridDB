@@ -124,9 +124,9 @@ def built_for_nothing(record: dict, policy: str) -> bool:
     return truth["label"] in ("hurts", "no difference")
 
 
-def server_cell(truth: dict) -> str:
+def paced_cell(truth: dict) -> str:
     """The second way of timing, where it was recorded. A star marks a different label from the first."""
-    other = truth.get("server")
+    other = truth.get("paced")
     if not other:
         return "-"
     return f"{other['ratio']:.2f}" + (" *" if other["label"] != truth["label"] else "")
@@ -149,19 +149,20 @@ def summarize(records: list[dict]) -> str:
         return "No suggestion was tried."
     wide = max(14, max(len(r["case"]) for r in records) + 2)
     lines = [f"{'case':<{wide}}{'run':>4}  {'truth':<14}{'with/without (95%)':<22}{'planner':<8}{'rehearsal':<11}"
-             f"{'live':<10}{'live alone':<12}{'server time':<14}"]
+             f"{'live':<10}{'live alone':<12}{'paced':<14}"]
     for r in records:
         t = r["truth"]
         span = f"{t['ratio']:.2f} ({t['low']:.2f}-{t['high']:.2f})"
         planner = {True: "keep", False: "no", None: "-"}[r.get("decisions", {}).get("planner estimate")]
         lines.append(f"{r['case']:<{wide}}{r['run']:>4}  {t['label']:<14}{span:<22}{planner:<8}"
                      f"{r['verdict'] or '-':<11}{r['live'] or '-':<10}{r.get('alone') or '-':<12}"
-                     f"{server_cell(t):<14}")
+                     f"{paced_cell(t):<14}")
     for margin in (MARGIN, SYSTEM_MARGIN):
         lines.append(f"\n\"Helps\" from {margin:.0%} faster:")
         lines += policy_table([relabel(r, margin) for r in records])
-    if any("server" in r["truth"] for r in records):
-        lines.append("\nA star: timed by the server's clock, the label would differ. Scores use the client's clock.")
+    if any("paced" in r["truth"] for r in records):
+        lines.append("\nA star: timed with the application's gaps between statements, the label would differ. Scores use "
+                     "the first timing.")
     stopped = stops(records)
     if stopped:
         lines.append(f"\nWhat each rule stopped (line at {MARGIN:.0%}):")

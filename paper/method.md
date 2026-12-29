@@ -75,6 +75,6 @@ read.
 - The live check has no statistical test, and other load can change its result.
 - Seconds of traffic stand in for a day when deciding that an index is unused.
 - A short watch can end before the live check has enough reads; the index then stays.
-- Near the lines, how much an index helps depends on how it is timed. A second timing, by the server's clock, is
-  recorded beside the first.
+- Near the lines, how much an index helps depends on how it is timed. A second timing, with the application's gaps
+  between statements, is recorded beside the first.
 - One model has been tried.

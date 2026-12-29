@@ -337,9 +337,9 @@ One entry per run. Keep failed runs.
   timing one read at a time gave 10% to 14%. The 20% line falls between them, so whether the live check is wrong
   here depends on how the read is timed. Not settled, and left here.
 
-## 2026-12-29: a grid of cases (not yet run)
+## 2026-12-29: a grid of cases
 
-- Commit:
+- Commit: 9a53ada
 - Question: at what mix of rows matched and rows written does each check go wrong?
 - Why: the earlier cases were picked by hand to break particular checks. These 12 come from two values crossed,
   though the two were chosen knowing where failures had appeared.
@@ -356,6 +356,53 @@ One entry per run. Keep failed runs.
   5. At 20% with 1 row per read, the live check removes an index that truly helps.
 - A trial of three cells in the container, after the predictions, to see that they run. Not a result.
 - Setup: `make experiment GRID=1 WATCH=60`, 12 cells, 3 runs.
+- Runs and results: 36 case runs, none failed (`paper/results/20261229-111149.jsonl`). Truth over 3 runs, with the
+  middle ratio:
+
+  | Rows the key holds | 1 row updated per read | 1000 | 10000 |
+  |---|---|---|---|
+  | 0% (about 40) | helps, 0.04 | helps, 0.38 | unclear, 1.11 |
+  | 5% | helps, 0.29 | helps, 0.60 | hurts in 2 of 3, 1.15 |
+  | 20% | helps, 0.64 | unclear in 2 of 3, 0.94 | hurts, 1.22 |
+  | 50% | no difference, 1.00 | unclear, 1.09 | hurts, 1.27 |
+
+  Right / kept bad / missed / unclear / built for nothing:
+
+  | Policy | "Helps" from 10% | "Helps" from 20% |
+  |---|---|---|
+  | do nothing | 12/0/15/9/0 | 12/0/14/10/0 |
+  | apply directly | 15/12/0/9/12 | 14/12/0/10/12 |
+  | planner estimate | 21/6/0/9/6 | 22/4/0/10/4 |
+  | rehearse only | 23/4/0/9/4 | 17/9/0/10/9 |
+  | apply and watch | 23/0/4/9/12 | 23/0/3/10/12 |
+  | rehearse and watch | 23/0/4/9/4 | 23/0/3/10/9 |
+
+- Predictions: 1, 4 and 5 held in every run. 2 held in 8 of 9 (one unclear, at 5%). 3 held in 26 of 27 (in one run at
+  20% and 1000 rows the planner did not keep it).
+- With a 60 s watch, the live check alone was as often right as with rehearsal before it. Rehearsal added no right
+  decision; it avoided builds that did no good (4 against 12 at the 10% line, 9 against 12 at 20%).
+- The planner estimate missed nothing and kept 6 useless or harmful indexes, 5 of them at 10000 rows per read.
+- All 4 misses of the live check are reads it saw gain less than the experiment did. At 20% and 1 row, the live
+  check saw 9% to 19% and the experiment 31% to 43%. Without the index the two agree on a read's time (about
+  11 ms); with it, 9.2 ms live against 6.6 ms in the experiment.
+- Also seen: at 20% and 1000 rows the live check saw reads get about 15% slower where the experiment saw them
+  slightly faster. The table is being updated between its two windows, which may be why; not tested. The added
+  write time it measured in one cell was twice as large in one run as in the other two, and that decided the run.
+- Conclusion: the index goes from helping to hurting as expected across the grid. How much rehearsal is worth
+  here is the builds it avoids. The misses cannot be judged until the two ways of timing are reconciled.
+
+## 2026-12-29: timing the traffic the way it is sent (not yet run)
+
+- Commit:
+- Question: does the experiment see more gain than the live check because it sends queries with no gap?
+- Change to the instrument, not the system: the second timing is now "paced". The same batch is timed statement by
+  statement with the application's 50 ms gap before each, and the times are added up. It replaces the server's
+  clock, which agreed with the client's in 33 of 36 runs. Scores still use the first timing.
+- Predictions (written before any run of this code, with little confidence): paced, the index takes at least 0.75
+  of the time in grid_share20_rows1 (batch: 0.57 to 0.69) and at least 0.83 in big_customer (batch: 0.76, 0.77).
+  If not, the gap is not why, and the difference lies in how the live check measures.
+- One trial run in the container, after the predictions, to see that it runs. Not a result.
+- Setup: `make experiment CASE="grid_share20_rows1 big_customer"`, 3 runs.
 - Runs and results:
 - Conclusion:
 
