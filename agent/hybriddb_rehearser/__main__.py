@@ -4,13 +4,14 @@ import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from . import logic
+from . import logic, values
 from .clone import PORT, clone, remove_leftovers
 
 SAMPLES = 20
@@ -71,8 +72,9 @@ def table_info(conn, action: logic.Action) -> dict | None:
         (action.schema, action.table)).fetchone()
 
 
-def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[dict]) -> list[dict]:
-    """The application's own queries on this table, with real values taken from the copy."""
+def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[dict], real: dict) -> list[dict]:
+    """The application's own queries on this table, with values to run them with: the ones it really sent where
+    a sample of them was logged, and otherwise values taken from the table."""
     found = []
     table = sql.Identifier(action.schema, action.table)
     for statement in statements:
@@ -96,8 +98,11 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
                     "SELECT * FROM (SELECT DISTINCT {} FROM {} WHERE {}) d ORDER BY random() LIMIT {}").format(
                     wanted, table, present, sql.Literal(SAMPLES))).fetchall()
                 spread = [tuple(r[f"p{i}"] for i in range(len(columns))) for r in sample]
-            if rows:
-                found.append({**statement, "rows": rows, "spread": spread})
+            if columns and statement["id"] in real:
+                sent = real[statement["id"]]
+                found.append({**statement, "rows": sent, "spread": sent, "real": True})
+            elif rows:
+                found.append({**statement, "rows": rows, "spread": spread, "real": False})
         except psycopg.Error:
             continue          # a role that cannot log in or cannot read the table
         if len(found) == 5:
@@ -106,22 +111,22 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
 
 
 def run_times(copy: Copy, query: dict, rows: list) -> float:
-    """Median execution time of one query, in milliseconds. Read-only."""
+    """Execution time of one query over the values given, in milliseconds. Read-only."""
     conn = copy.as_role(query["rolname"])
-    times = []
+    times = [[] for _ in rows]
     with conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
         conn.execute("PREPARE hybriddb_try AS " + query["query"].rstrip("; \n"))
         for round_number in range(ROUNDS + 1):
-            for row in rows:
+            for number, row in enumerate(rows):
                 call = sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE hybriddb_try")
                 if row:
                     call += sql.SQL("({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
                 plan = conn.execute(call).fetchone()["QUERY PLAN"]
                 if round_number:          # the first round only warms the cache
-                    times.append(plan[0]["Execution Time"])
+                    times[number].append(plan[0]["Execution Time"])
         conn.execute("DEALLOCATE hybriddb_try")
-    return statistics.median(times)
+    return logic.per_call(times, query["real"])
 
 
 def write_time(copy: Copy, action: logic.Action, info: dict) -> float | None:
@@ -147,18 +152,21 @@ def write_time(copy: Copy, action: logic.Action, info: dict) -> float | None:
     return statistics.median(times)
 
 
-def try_action(copy: Copy, action: logic.Action, number: int, statements: list[dict]) -> dict:
+def try_action(copy: Copy, action: logic.Action, number: int, statements: list[dict],
+               real: dict) -> dict:
     owner_info = table_info(copy.as_role("postgres"), action)
     if owner_info is None:
         return {"verdict": "not_tested", "summary": "the table was not found", "ratio": 1.0, "detail": {}}
-    queries = replayable(copy, action, owner_info, statements)
+    queries = replayable(copy, action, owner_info, statements, real)
     if not queries:
         return {"verdict": "not_tested", "summary": "no recorded query on this table can be replayed",
                 "ratio": 1.0, "detail": {}}
 
     admin = copy.as_role("postgres")
+    # Guessed values are tried in two samples. Where every query has real ones, there is only one thing to try.
+    kinds = ("rows",) if all(q["real"] for q in queries) else ("rows", "spread")
     def timings() -> dict:
-        return {kind: [run_times(copy, q, q[kind]) for q in queries] for kind in ("rows", "spread")}
+        return {kind: [run_times(copy, q, q[kind]) for q in queries] for kind in kinds}
 
     before = timings()
     index_name = f"hybriddb_try_{number}"
@@ -167,11 +175,16 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
     if action.kind == "index":
         admin.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(action.schema, index_name)))
     calls = [q["calls"] for q in queries]
-    kind, verdict, summary, ratio = logic.combine(
-        logic.judge(before["rows"], after["rows"], calls), logic.judge(before["spread"], after["spread"], calls))
+    judged = [logic.judge(before[k], after[k], calls) for k in kinds]
+    kind, verdict, summary, ratio = logic.combine(judged[0], judged[-1])
     before, after = before[kind], after[kind]
-    detail = {"values": kind, "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b,
-                                           "after_ms": a} for q, b, a in zip(queries, before, after)]}
+    with_real = sum(q["real"] for q in queries)
+    source = ("real values" if with_real == len(queries) else
+              "guessed values" if not with_real else "real and guessed values")
+    summary += f"; {source}"
+    detail = {"values": kind, "source": source,
+              "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b, "after_ms": a}
+                          for q, b, a in zip(queries, before, after)]}
     after_ms = sum(t * c for t, c in zip(after, calls)) / sum(calls)
     return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail,
             "replayed": [{"id": q["id"], "calls": q["calls"], "saved_ms": b - a}
@@ -181,12 +194,13 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
 def recent_traffic(primary, hours: int) -> dict:
     """Growth of the counters since the agent's earliest usable snapshot in the window."""
     snapshot = primary.execute(
-        """SELECT tables, statements FROM hybriddb.snapshots
+        """SELECT taken_at, tables, statements FROM hybriddb.snapshots
             WHERE taken_at >= now() - make_interval(hours => %s) AND tables -> 0 ? 'relid'
             ORDER BY taken_at LIMIT 1""",
         (hours,)).fetchone()
     if snapshot is None:           # nothing to compare with, so nothing is known about recent traffic
-        return {"hours": hours, "written": {}, "calls": {}}
+        return {"hours": hours, "since": datetime.now(timezone.utc) - timedelta(hours=hours),
+                "written": {}, "calls": {}}
     live = primary.execute(
         "SELECT relid::bigint AS relid, schemaname AS schema, relname AS name, n_tup_ins + n_tup_upd AS written "
         "FROM pg_stat_user_tables").fetchall()
@@ -194,6 +208,7 @@ def recent_traffic(primary, hours: int) -> dict:
     earlier = {t["relid"]: t["n_tup_ins"] + t["n_tup_upd"] for t in snapshot["tables"]}
     return {
         "hours": hours,
+        "since": snapshot["taken_at"],
         "written": {(t["schema"], t["name"]): logic.since(t["written"], earlier.get(t["relid"])) for t in live},
         "calls": {q["id"]: q["calls"] for q in snapshot["statements"]},
     }
@@ -310,12 +325,17 @@ def main() -> int:
             todo += smaller_candidates(todo)
             todo.sort(key=lambda item: item["action"].kind == "analyze")
             traffic = recent_traffic(primary, hours)
+            real = {}
+            if not os.environ.get("HYBRIDDB_GUESS"):
+                folder = primary.execute("SHOW data_directory").fetchone()["data_directory"]
+                real = values.read(folder, database, {s["id"]: s["query"] for s in statements},
+                                   traffic["since"], SAMPLES)
             with clone(size) as sockets:
                 copy = Copy(database, sockets)
                 try:
                     for number, item in enumerate(todo):
                         try:
-                            item.update(try_action(copy, item["action"], number, statements))
+                            item.update(try_action(copy, item["action"], number, statements, real))
                         except psycopg.Error as error:
                             item.update(verdict="not_tested", summary=f"failed in the copy: {error}"[:300])
                             copy.close()

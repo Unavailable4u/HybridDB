@@ -57,15 +57,29 @@ before and after each suggestion, and deletes the copy.
 Know its limits:
 
 - Only plain B-tree `CREATE INDEX` and `ANALYZE` are tried.
-- Only one-table `SELECT`s with `=` filters are replayed, with values sampled from the table, not your real traffic.
-- Two samples are tried, common values and less common ones. A gain in either passes, and the live check
-  in `make apply` is what tests your real values.
+- Only one-table `SELECT`s with `=` filters are replayed, one at a time, not your traffic as a whole.
+- Unless you turn on real values (below), the values are guessed from the table: two samples are tried, common
+  values and less common ones, and a gain in either passes. That can pass an index your queries never benefit
+  from, which the live check in `make apply` then has to catch.
 - Write cost is estimated from timed inserts and the rows written in the last `HYBRIDDB_WINDOW_HOURS`. It is rough.
 - For a multi-column index, the smaller versions are tried too and offered if they pass.
 - Making the copy reads the whole database, so run it at a quiet time. It needs free disk of about 1.5 times the size.
 - Functions called by your queries run again in the copy, including any that reach outside the database.
 
 The rehearser reads your data, so it is a separate program that never talks to the model.
+
+### Real values
+
+```bash
+make values-on             # samples 1% of statements; RATE=0.1 for 10%. Restarts the database
+make values-off            # stops, and deletes the samples
+```
+
+With this on, rehearsal replays values your application really sent. Know what it stores: PostgreSQL writes the
+sampled statements **with their values** to log files inside the database volume, kept about a week. Writes and any
+other statement can be among them, including ones with passwords. The files are readable only by the database's own
+system user, so the agent and the model cannot read them. It is off unless you turn it on. While it is on, server
+messages go to files too, so `make logs` shows less.
 
 ## Applying a change
 
@@ -104,12 +118,14 @@ Know its limits:
 ## Experiments
 
 ```bash
+make values-on                       # once, so that rehearsal replays real values
 make experiment                      # nine hard cases, three runs each, with a fixed suggestion
 make experiment ASK_MODEL=1          # the same, with suggestions from your model
 make experiment MODEL=<model name>   # with another model from the same provider
 make experiment CASE=write_steady WATCH=150   # one case, watched for longer
 make experiment GRID=1 WATCH=60      # rows matched crossed with rows written, 12 cells; takes hours
 make experiment GAPS=1               # what an index is worth at gaps of 0 to 200 ms between queries
+make experiment GUESS=1              # rehearsal guesses its values instead of replaying real ones
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

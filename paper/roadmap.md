@@ -18,8 +18,10 @@ get through, and which good ones are stopped by mistake?
 - [x] Baseline: the planner's estimate alone
 - [x] Settle which timing the experiment scores by: the application's own pacing
 - [x] Run all cases again with that timing ([findings](findings.md))
-- [ ] Vary the gap between queries and see how the value of an index changes (built, not yet run)
-- [ ] Make rehearsal time its reads the way the application sends them
+- [x] Vary the gap between queries and see how the value of an index changes
+- [ ] Let rehearsal replay the values the application really sent (built, not yet run in full)
+- [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
+      none of the wrong results so far)
 - [ ] Baseline: an existing index tool
 - [ ] Measure what the real database pays before a wrong index is removed (time and write cost)
 - [ ] Repeat on a second machine

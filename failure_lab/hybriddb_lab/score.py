@@ -162,6 +162,8 @@ def summarize(records: list[dict]) -> str:
         lines.append(f"\n\"Helps\" from {margin:.0%} faster:")
         # At its own line a record keeps its label: older records hold rounded ends that can tip one over.
         lines += policy_table(records if margin == MARGIN else [relabel(r, margin) for r in records])
+    real = sum("real values" in r.get("rehearsal", "") for r in records)
+    lines.append(f"\nRehearsals that replayed the application's real values: {real} of {len(records)}.")
     if any("back_to_back" in r["truth"] for r in records):
         lines.append("\nScores time the traffic with the application's gaps. A star: back to back, the label would differ.")
     stopped = stops(records)

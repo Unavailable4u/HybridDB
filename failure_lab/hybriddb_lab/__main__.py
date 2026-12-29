@@ -19,7 +19,7 @@ from hybriddb_agent import collector, model
 from hybriddb_agent.config import Config
 from hybriddb_agent.lifecycle import canonical
 from hybriddb_agent.rules import Advice
-from hybriddb_rehearser import logic
+from hybriddb_rehearser import logic, values
 
 from . import score
 from .cases import CASES, GRID, Case, Mix
@@ -65,6 +65,8 @@ def build(admin, case: Case, run: int) -> None:
         # No password, so it cannot log in over the network. The copy used for rehearsal lets it in.
         admin.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))
     with connect(DATABASE) as conn:
+        # Nothing is sampled into the log here but what observe() asks for, so it cannot slow the timings.
+        conn.execute(sql.SQL("ALTER DATABASE {} SET log_min_duration_sample = -1").format(name))
         conn.execute("CREATE EXTENSION hybriddb CASCADE")
         conn.execute("CREATE SCHEMA lab")
         conn.execute("CREATE TABLE lab.t (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key int NOT NULL, "
@@ -91,14 +93,18 @@ def statement(mix: Mix, step: str, rng: random.Random) -> sql.Composable:
                    "FROM generate_series(1, {})").format(sql.Literal(mix.key(rng) or 1), sql.Literal(mix.write_rows))
 
 
-def observe(case: Case, run: int) -> dict:
+def observe(case: Case, run: int, guess: bool = False) -> dict:
     """The first snapshot, as the agent would take it, then the traffic, then what the agent would see."""
     rng = random.Random(run)
     with connect(DATABASE) as conn:
         first = collector.collect(conn)
         conn.execute("INSERT INTO hybriddb.snapshots (tables, indexes, statements) VALUES (%s, %s, %s)",
                      tuple(json.dumps(first[k], default=str) for k in ("tables", "indexes", "statements")))
-    with connect(DATABASE, ROLE) as app:
+    with connect(DATABASE) as app:
+        if not guess:               # as `make values-on` does, but every statement, as there are so few
+            app.execute("SET log_min_duration_sample = 0")
+            app.execute("SET log_statement_sample_rate = 1")
+        app.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(ROLE)))
         for step in case.observed.cycle() * case.observe_cycles:
             app.execute(statement(case.observed, step, rng))
     time.sleep(1)             # let the table counters arrive
@@ -117,11 +123,11 @@ def ask_model(seen: dict, config: Config) -> list[Advice]:
             time.sleep(wait)
 
 
-def program(*arguments: str, watch_s: int) -> str:
+def program(*arguments: str, watch_s: int, guess: bool = False) -> str:
     """The same commands a person runs, pointed at the experiment database."""
     # A few seconds of traffic stand for a day here, so the wait before removing an unused index shrinks too.
     environment = {**os.environ, "HYBRIDDB_DATABASE": DATABASE, "HYBRIDDB_WATCH_S": str(watch_s),
-                   "HYBRIDDB_PATIENCE_S": str(watch_s)}
+                   "HYBRIDDB_PATIENCE_S": str(watch_s), "HYBRIDDB_GUESS": "1" if guess else ""}
     result = subprocess.run([sys.executable, "-m", *arguments], env=environment, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"{arguments[0]} failed: {(result.stderr or result.stdout)[-600:]}")
@@ -251,13 +257,14 @@ def live_alone(admin, case: Case, run: int, advice: Advice, watch_s: int) -> dic
     return apply(case, run, number, watch_s)
 
 
-def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_s: int) -> dict:
+def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_s: int,
+            guess: bool) -> dict:
     record = {"case": case.name, "trap": case.trap, "run": run, "watch_s": watch_s,
               "source": "model" if use_model else "fixed", "model": config.model if use_model else None,
               "server": admin.execute("SHOW server_version").fetchone()["server_version"],
               "candidate": None, "verdict": None, "live": None}
     build(admin, case, run)
-    seen = observe(case, run)
+    seen = observe(case, run, guess)
 
     if use_model:
         proposals = ask_model(seen, config)
@@ -276,7 +283,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
 
     with connect(DATABASE) as conn:
         number = add_advice(conn, advice)
-    program("hybriddb_rehearser", watch_s=watch_s)
+    program("hybriddb_rehearser", watch_s=watch_s, guess=guess)
     suggested = number
     with connect(DATABASE) as conn:
         rehearsal = conn.execute("SELECT verdict, summary FROM hybriddb.rehearsals WHERE advice_id = %s "
@@ -337,6 +344,8 @@ def main() -> int:
     parser.add_argument("--grid", action="store_true", help="run the grid of cases instead of the hard cases")
     parser.add_argument("--gaps", action="store_true",
                         help="measure what an index is worth at several gaps between statements")
+    parser.add_argument("--guess", action="store_true",
+                        help="rehearse with values taken from the table, not the ones the application sent")
     parser.add_argument("--ask-model", action="store_true", help="test the configured model's suggestions")
     parser.add_argument("--watch", type=int, default=10, help="seconds the applier watches, before and after")
     options = parser.parse_args()
@@ -358,13 +367,21 @@ def main() -> int:
         if not own.execute("SELECT pg_try_advisory_lock(hashtext('hybriddb_rehearser')) AS ok").fetchone()["ok"]:
             say("A rehearsal or a change is running. Try again when it is done.")
             return 1
+        logging = admin.execute(
+            "SELECT current_setting('logging_collector') = 'on' AND current_setting('log_destination') "
+            "~ 'jsonlog' AND current_setting('log_directory') = %s AS ok", (values.DIRECTORY,)).fetchone()["ok"]
+        if not (logging or options.guess or options.gaps):
+            say("Real values are not being logged. Run `make values-on` first, or add GUESS=1.")
+            own.close()
+            return 2
         try:
             for run in range(1, options.runs + 1):
                 for case in cases:
                     say(f"run {run}/{options.runs}  {case.name}: {case.trap}")
                     try:
                         found = (gap_study(admin, case, run) if options.gaps
-                                 else [one_run(admin, case, run, config, options.ask_model, options.watch)])
+                                 else [one_run(admin, case, run, config, options.ask_model, options.watch,
+                                               options.guess)])
                         for record in found:
                             records.append(record)
                             print(json.dumps(record), flush=True)

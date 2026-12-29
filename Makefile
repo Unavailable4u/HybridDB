@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse apply check undo changes traffic demo demo-writes experiment probe test reset
+.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -33,6 +33,27 @@ advice:
 rehearse:
 	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -m hybriddb_rehearser
 
+# Lets rehearsal replay values your application really sent. Samples statements, with their values, into log
+# files inside the database volume, kept about a week. Off unless you run this. Restarts the database.
+RATE ?= 0.01
+VALUE_SETTINGS = logging_collector log_destination log_directory log_filename log_truncate_on_rotation \
+    log_rotation_age log_rotation_size log_timezone log_min_duration_sample log_statement_sample_rate
+
+values-on:
+	@for s in "logging_collector = on" "log_destination = 'jsonlog'" "log_directory = 'hybriddb_log'" \
+	    "log_filename = 'hybriddb-%a.log'" "log_truncate_on_rotation = on" "log_rotation_age = '1d'" \
+	    "log_rotation_size = 0" "log_timezone = 'UTC'" "log_min_duration_sample = 0" \
+	    "log_statement_sample_rate = $(RATE)"; do $(PSQL) -q -c "ALTER SYSTEM SET $$s" || exit 1; done
+	docker compose restart db
+	docker compose up -d --wait
+
+# Stops the sampling and deletes the sample files.
+values-off:
+	@for s in $(VALUE_SETTINGS); do $(PSQL) -q -c "ALTER SYSTEM RESET $$s" || exit 1; done
+	docker compose restart db
+	docker compose up -d --wait
+	docker compose exec -T -u postgres db sh -c 'rm -rf "$$PGDATA/hybriddb_log"'
+
 # Builds one verified index on the real database, and removes it if it does not help.
 apply:
 	@test -n "$(ID)" || { echo "usage: make apply ID=3"; exit 1; }
@@ -54,13 +75,13 @@ traffic:
 	$(PSQL) -q -o /dev/null < demo/traffic.sql
 
 # Runs the hard cases and saves what happened. ASK_MODEL=1 tests your model's suggestions; MODEL= picks one.
-# CASE= runs the named cases only; GRID=1 runs the grid instead; GAPS=1 measures at several gaps between queries; WATCH= sets how many seconds the applier watches (10).
+# CASE= runs the named cases only; GRID=1 runs the grid instead; GAPS=1 measures at several gaps between queries; GUESS=1 rehearses with guessed values; WATCH= sets how many seconds the applier watches (10).
 RUNS ?= 3
 experiment:
 	@mkdir -p paper/results
 	@out=paper/results/$$(date +%Y%m%d-%H%M%S).jsonl; \
 	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb \
-	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(foreach c,$(CASE),--case $(c)) $(if $(GRID),--grid) $(if $(GAPS),--gaps) $(if $(WATCH),--watch $(WATCH)) > $$out; \
+	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(foreach c,$(CASE),--case $(c)) $(if $(GRID),--grid) $(if $(GAPS),--gaps) $(if $(GUESS),--guess) $(if $(WATCH),--watch $(WATCH)) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
 
 demo:

@@ -10,7 +10,7 @@ by ordinary code, and database permissions keep the parts apart.
 | Part | Reads rows | Talks to the model | Changes the real database |
 |---|---|---|---|
 | Agent | No | Yes | Only its own notes: statistics and suggestions |
-| Rehearser | Yes, in a copy, and samples values there | No | Records results and may add a smaller suggestion |
+| Rehearser | Yes, in a copy, and reads sampled values from the server log if that is turned on | No | Records results and may add a smaller suggestion |
 | Applier, started by a person | Statistics only | No | Builds or removes one index |
 
 ## 1. Observe
@@ -28,13 +28,17 @@ one standard form so that the same idea stays one entry.
 ## 3. Rehearse
 
 The rehearser takes a physical copy of the running database. It replays up to five one-table `SELECT`
-statements with equality filters, as the role that first ran each, with two samples of up to 20 values: one drawn
-from rows and one from distinct values. It times each with `EXPLAIN ANALYZE` before and after the change. It also
-tries shorter versions of the index.
+statements with equality filters, as the role that first ran each. It times each with `EXPLAIN ANALYZE` before
+and after the change. It also tries shorter versions of the index.
+
+The values come from one of two places. If the owner has turned it on, PostgreSQL logs a sample of statements with
+their values, and the rehearser replays up to 20 of those logged for the query, taking the average over them. It
+does not save them. Otherwise it guesses, with two samples of up to 20 values from the table, one drawn from rows
+and one from distinct values, taking the middle timing of each.
 
 A suggestion is verified only if, weighted by call counts:
 
-- reads are at least 20% and 0.1 ms per call faster in one of the samples;
+- reads are at least 20% and 0.1 ms per call faster (with guessed values, in one of the two samples);
 - no query is more than 1.2 times and 0.5 ms slower in either;
 - the read time saved over the last 24 hours of traffic exceeds the estimated added write time, where that
   can be estimated.
@@ -73,10 +77,13 @@ read.
   failures, to test the fixes.
 - The same project wrote the system, the cases and the measure of truth.
 - "Helps" starts at 10% in the evaluation's first table and at 20% in the system, so both are reported.
-- Traffic in rehearsal is made from sampled values, not recorded.
+- Rehearsal replays single statements, not recorded traffic: no concurrency, order or timing. Without the log,
+  even the values are guessed.
+- The lab logs every observed statement. A real system samples a small part, and may miss rare values.
+- The planner estimate is given values drawn as the observed traffic draws them.
 - The live check has no statistical test, and other load can change its result.
 - Seconds of traffic stand in for a day when deciding that an index is unused.
 - A short watch can end before the live check has enough reads; the index then stays.
 - How much an index helps depends on the gap between statements: in one case about 40% back to back and 10% at
-  50 ms. One gap is used. The rehearsal times its reads back to back.
+  50 ms. Scores use one gap. The rehearsal times its reads back to back.
 - One model has been tried.

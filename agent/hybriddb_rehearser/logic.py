@@ -1,5 +1,6 @@
 """The decisions, with no database needed."""
 import re
+import statistics
 from dataclasses import dataclass
 
 from hybriddb_agent.rules import quote_ident
@@ -100,6 +101,16 @@ def bind_columns(query: str, schema: str, table: str) -> list[str] | None:
             return None
         columns.append(match[1].lower())
     return columns
+
+
+def per_call(times: list[list[float]], real: bool) -> float:
+    """One query's time, from the timings of each value tried.
+
+    Real values come in the proportion the application sends them, so the average over them is what a call costs.
+    Guessed values do not, and one slow value among them should not decide, so there the middle timing is taken."""
+    if real:
+        return statistics.mean(statistics.median(t) for t in times)
+    return statistics.median(t for value in times for t in value)
 
 
 def judge(before: list[float], after: list[float], calls: list[int]) -> tuple[str, str, float]:

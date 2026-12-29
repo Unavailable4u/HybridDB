@@ -1,7 +1,8 @@
 # Findings so far (paper 1)
 
 What the data supports today, and how far. Numbers and method: [experiment log](experiment-log.md),
-[method](method.md). Scored with a change "helping" from 10% faster, over 63 case runs (21 cases, 3 runs).
+[method](method.md). Scored with a change "helping" from 10% faster, over 63 case runs (21 cases, 3 runs). Rehearsal
+guessed its values in these runs.
 
 | Check | Right | Kept a bad index | Missed a good one | Unclear |
 |---|---|---|---|---|
@@ -14,8 +15,11 @@ What the data supports today, and how far. Numbers and method: [experiment log](
    when reads pause, and when the gain is near its 20% line.
 2. **Rehearsal adds little to the decision but keeps work off the real database.** It changed a final result only
    where traffic was too thin for the live check to judge. It cut builds that did no good from 31 to 20.
-3. **How time is measured changes the answer.** The same index saved far more with queries back to back than 50 ms
-   apart. Our own first measure was wrong for this reason.
+3. **How time is measured changes the answer.** The same index saved far more with queries back to back than 20 ms
+   or more apart; from 20 to 200 ms it made little difference. Our own first measure was wrong for this reason.
+4. **Rehearsal's mistakes here came from the values and from change, not from timing.** Of the 20 bad indexes
+   rehearsal alone kept, 11 came from trying values the application never asks for, and 9 from traffic that changed
+   afterwards. Replaying real values is built to test the first; it has not been run in full.
 
 ## Why this is not yet enough for a paper
 

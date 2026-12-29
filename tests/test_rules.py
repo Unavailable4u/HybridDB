@@ -1,4 +1,8 @@
+import json
+import os
+import tempfile
 import unittest
+from datetime import datetime, timezone
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
@@ -9,7 +13,8 @@ from hybriddb_agent.lifecycle import canonical, not_repeated, reason_to_close
 from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import Advice, check, classify_risk
-from hybriddb_rehearser.logic import bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
+from hybriddb_rehearser.values import Matcher, read as read_values
+from hybriddb_rehearser.logic import per_call, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -133,6 +138,48 @@ class RehearsalTests(unittest.TestCase):
         small, big = result(1, "CREATE INDEX ON t (a)", 5.0), result(2, "CREATE INDEX ON t (a, b)", 0.5)
         drop_redundant([big, small])
         self.assertEqual((small["verdict"], big["verdict"]), ("redundant", "verified"))
+
+
+class RealValueTests(unittest.TestCase):
+    QUERY = "SELECT count(*) FROM t WHERE key = $1 AND name = $2"
+
+    def entry(self, statement, detail=None, stamp="2026-01-02 10:00:00.000 UTC", database="d"):
+        return {"timestamp": stamp, "dbname": database, "detail": detail,
+                "message": f"duration: 1.250 ms  {statement}"}
+
+    def test_values_written_into_the_statement(self):
+        entry = self.entry("statement: select count(*) FROM t\n  WHERE key = 7 AND name = 'O''Brien';")
+        self.assertEqual(Matcher(self.QUERY).values(entry), ("7", "O'Brien"))
+
+    def test_values_sent_as_parameters(self):
+        entry = self.entry("execute <unnamed>: " + self.QUERY, "Parameters: $1 = '7', $2 = 'a, $1 = ''x'' end'")
+        self.assertEqual(Matcher(self.QUERY).values(entry), ("7", "a, $1 = 'x' end"))
+
+    def test_other_statements_and_missing_values_are_left_out(self):
+        for statement in ("statement: SELECT count(*) FROM t WHERE key = 7",
+                          "statement: DELETE FROM t", "parse <unnamed>: " + self.QUERY):
+            self.assertIsNone(Matcher(self.QUERY).values(self.entry(statement)), statement)
+        entry = self.entry("execute s1: " + self.QUERY, "Parameters: $1 = NULL, $2 = 'a'")
+        self.assertIsNone(Matcher(self.QUERY).values(entry))
+
+    def test_only_this_database_and_window_are_read(self):
+        query = "SELECT 1 FROM t WHERE key = $1"
+        lines = [self.entry(f"statement: SELECT 1 FROM t WHERE key = {n}") for n in range(6)]
+        lines.append(self.entry("statement: SELECT 1 FROM t WHERE key = 100", database="other"))
+        lines.append(self.entry("statement: SELECT 1 FROM t WHERE key = 200", stamp="2025-01-01 00:00:00.000 UTC"))
+        with tempfile.TemporaryDirectory() as data:
+            os.mkdir(os.path.join(data, "hybriddb_log"))
+            with open(os.path.join(data, "hybriddb_log", "hybriddb-Fri.json"), "w") as log:
+                log.write("".join(json.dumps(line) + "\n" for line in lines) + '{"duration: half a li')
+            since = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            found = read_values(data, "d", {"q": query}, since, 20)
+            self.assertEqual(sorted(found["q"]), [(str(n),) for n in range(6)])
+            self.assertEqual(len(read_values(data, "d", {"q": query}, since, 3)["q"]), 3)
+
+    def test_real_values_count_in_proportion(self):
+        times = [[1.0], [1.0], [10.0]]
+        self.assertEqual(per_call(times, real=True), 4.0)
+        self.assertEqual(per_call(times, real=False), 1.0)
 
 
 class AdviceLifecycleTests(unittest.TestCase):

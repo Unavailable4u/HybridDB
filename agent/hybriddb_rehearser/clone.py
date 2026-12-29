@@ -43,6 +43,7 @@ def clone(cluster_bytes: int):
             f"-c port={PORT}", "-c listen_addresses=''", f"-c unix_socket_directories={sockets}",
             "-c archive_mode=off", "-c autovacuum=off", "-c max_logical_replication_workers=0",
             "-c shared_preload_libraries=pg_stat_statements", "-c logging_collector=off",
+            "-c log_min_duration_sample=-1",
         ])
         result = subprocess.run(["pg_ctl", "-D", data, "-l", log, "-o", options, "-w", "-t", "120", "start"],
                                 stdout=subprocess.DEVNULL)

@@ -457,9 +457,9 @@ which showed more gain than the application's own traffic got.
   thin to judge, and cuts builds that do no good from 31 to 20. The cases were made to attack the checks, on one
   table and one machine, so the counts say nothing about how often each happens in use.
 
-## 2026-12-29: how the gap between queries changes what an index is worth (not yet run)
+## 2026-12-29: how the gap between queries changes what an index is worth
 
-- Commit:
+- Commit: 0246a5c
 - Question: does the share of time an index saves change steadily with the gap, and where?
 - Instrument: `make experiment GAPS=1` measures only the truth, for four cases, with 0, 5, 20, 50 and 200 ms
   between statements. Every other run takes the gaps in reverse order.
@@ -469,6 +469,47 @@ which showed more gain than the application's own traffic got.
   2. In the other three, its share never falls by more than 0.05 from one gap to the next larger one.
   3. At 200 ms it is within 0.10 of the share at 50 ms.
 - One trial run of one case in the container, after the predictions, to see that it runs. Not a result.
+- Runs and results: 4 cases, 5 gaps, 3 runs, none failed (`paper/results/20261229-174319.jsonl`). Share of the
+  time with the index, mean of the 3 runs:
+
+  | Case | 0 ms | 5 ms | 20 ms | 50 ms | 200 ms |
+  |---|---|---|---|---|---|
+  | grid_share00_rows1 | 0.04 | 0.08 | 0.11 | 0.12 | 0.12 |
+  | grid_share05_rows1 | 0.28 | 0.37 | 0.43 | 0.44 | 0.44 |
+  | grid_share20_rows1 | 0.64 | 0.72 | 0.79 | 0.78 | 0.78 |
+  | big_customer | 0.88 | 0.94 | 0.97 | 0.96 | 0.96 |
+
+- Predictions held. The largest fall from one gap to the next, within a run, was 0.048, just inside the 0.05.
+- Conclusion: in these four cases the change happens between 0 and 20 ms; from 20 to 200 ms the share is flat
+  within the noise. So 50 ms, used for scoring, is not a special choice among the longer gaps. Queries take longer
+  after a gap both with and without the index, and with it by a larger factor. Why is not known. In one
+  big_customer run the index "helps" at the 10% line back to back and makes no difference at 5 ms and above.
+  One machine.
+
+## 2026-12-30: rehearsal with the values the application really sent (not yet run)
+
+- Commit:
+- What led to it: the records of the full paced run show why rehearsal alone kept 20 bad indexes. In 11 it tried
+  values the application never asks for (common_only, and the grid with a 20% or 50% key), and reported a large
+  gain from them. In 9 the traffic changed after rehearsal (reads_stop, big_customer, covering). In none was
+  timing the reason: the gains it saw were far too large for that. The earlier guess that back-to-back timing
+  made rehearsal weak was wrong, and the plan to pace its reads is put off.
+- Question: how many of the 11 go away if rehearsal replays a sample of the values really sent, and does it
+  start missing useful indexes?
+- Change: with `make values-on`, PostgreSQL logs a sample of statements with their values. The rehearser reads up
+  to 20 of them for each query and takes the average over them. The lab logs every observed statement, as its
+  traffic is small. `GUESS=1` gives the old behaviour.
+- Predictions (written before any full run):
+  1. Every rehearsal says it used real values.
+  2. Rehearse only keeps a useless or harmful index only in reads_stop, big_customer and covering: at most 9
+     case runs, against 20.
+  3. Rehearse only misses no useful index.
+  4. Rehearse and watch keeps no bad index, misses no more than 4, and builds for nothing at most 10 times,
+     against 20.
+- Seen before these were written: one trial of common_only, rare_values and grid_share50_rows1 in the container
+  captured real values and rejected, verified and rejected them. For those three these are not predictions.
+- What will flatter it: in most cases the later traffic asks for the same kind of values as the observed traffic.
+- Setup: `make values-on`, `make experiment`, `make experiment GRID=1 WATCH=60`. 3 runs each.
 - Runs and results:
 - Conclusion:
 

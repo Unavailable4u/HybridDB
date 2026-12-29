@@ -22,7 +22,8 @@ All three weigh or catch the cost to writes, and all three work on indexes, not 
 
 HybridDB's index loop is **not new**, and in two places it is weaker than the work above:
 
-- its copy is tested with values sampled from tables, not with replayed traffic;
+- its copy is tested with single statements and a sample of logged values (or guessed ones), not with replayed
+  traffic, which AIM does;
 - its live check compares average times over seconds, with no statistical test.
 
 It differs in being a small open PostgreSQL container with the agent inside it, which is useful engineering but
