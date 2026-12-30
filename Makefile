@@ -77,10 +77,13 @@ traffic:
 # Runs the hard cases and saves what happened. ASK_MODEL=1 tests your model's suggestions; MODEL= picks one.
 # CASE= runs the named cases only; GRID=1 runs the grid instead; GAPS=1 measures at several gaps between queries; GUESS=1 rehearses with guessed values; WATCH= sets how many seconds the applier watches (10).
 RUNS ?= 3
-experiment:
+# Which code a run used, saved in each record. An experiment also rebuilds first, so the database runs that code.
+CODE = $(shell git rev-parse --short HEAD 2>/dev/null)$(shell git diff --quiet HEAD -- agent failure_lab extension docker 2>/dev/null || echo -changed)
+
+experiment: up
 	@mkdir -p paper/results
 	@out=paper/results/$$(date +%Y%m%d-%H%M%S).jsonl; \
-	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb \
+	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) \
 	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(foreach c,$(CASE),--case $(c)) $(if $(GRID),--grid) $(if $(GAPS),--gaps) $(if $(GUESS),--guess) $(if $(WATCH),--watch $(WATCH)) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
 
@@ -93,13 +96,13 @@ tpch-data:
 
 # Every column the benchmark's queries search by, tried as an index. Needs `make values-on` first. Takes hours.
 # ONLY="orders.o_orderdate" tries the named ones; WATCH= sets how long the applier watches (120).
-tpch:
+tpch: up
 	@test -f .tpch/scale || { echo 'run "make tpch-data" first'; exit 1; }
 	docker compose exec -T -u root db rm -rf /tmp/tpch
 	docker compose cp .tpch db:/tmp/tpch
 	@mkdir -p paper/results
 	@out=paper/results/tpch-$$(date +%Y%m%d-%H%M%S).jsonl; \
-	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_lab.tpch \
+	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.tpch \
 	    $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) --runs $(if $(filter command line,$(origin RUNS)),$(RUNS),1) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
 

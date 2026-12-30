@@ -204,20 +204,24 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
     if action.kind == "index":
         admin.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(action.schema, index_name)))
     calls = [q["calls"] for q in queries]
-    judged = [logic.judge(before[k], after[k], calls) for k in kinds]
+    # A query that does not search by the column says nothing about the gain, only whether it got slower.
+    marks = logic.counted(action, [q["query"] for q in queries])
+    judged = [logic.judge(before[k], after[k], calls, marks) for k in kinds]
     kind, verdict, summary, ratio = logic.combine(judged[0], judged[-1])
     before, after = before[kind], after[kind]
     with_real = sum(q["real"] for q in queries)
     source = ("real values" if with_real == len(queries) else
               "guessed values" if not with_real else "real and guessed values")
     summary += f"; {source}"
+    if not all(marks):
+        summary += f"; gain of {sum(marks)} of {len(marks)} replayed queries, the ones searching this column"
     detail = {"values": kind, "source": source,
-              "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b, "after_ms": a}
-                          for q, b, a in zip(queries, before, after)]}
-    after_ms = sum(t * c for t, c in zip(after, calls)) / sum(calls)
+              "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b, "after_ms": a,
+                           "counted": m} for q, b, a, m in zip(queries, before, after, marks)]}
+    after_ms = sum(a * c for a, c, m in zip(after, calls, marks) if m) / sum(c for c, m in zip(calls, marks) if m)
     return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail,
             "replayed": [{"id": q["id"], "calls": q["calls"], "saved_ms": b - a}
-                         for q, b, a in zip(queries, before, after)]}
+                         for q, b, a, m in zip(queries, before, after, marks) if m]}
 
 
 def recent_traffic(primary, hours: int) -> dict:

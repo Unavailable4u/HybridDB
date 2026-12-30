@@ -21,9 +21,11 @@ get through, and which good ones are stopped by mistake?
 - [x] Vary the gap between queries and see how the value of an index changes
 - [x] Let rehearsal replay the values the application really sent
 - [x] Replay ranges and joins
-- [x] Replay statements as they were sent, so that benchmark queries can be run (check on PostgreSQL 18 pending)
+- [x] Replay statements as they were sent, so that benchmark queries can be run
 - [ ] Measure write cost in rehearsal for tables whose primary key is not generated (it is skipped today)
-- [ ] TPC-H experiment: every searched column as a candidate, each through every check (built, not yet run)
+- [x] TPC-H experiment: every searched column as a candidate, each through every check
+- [ ] Run TPC-H again after the fix to which queries rehearsal counts
+- [ ] A second benchmark, nobody having looked at it first, as the clean test of that fix (Join Order Benchmark)
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
 - [ ] Baseline: an existing index tool

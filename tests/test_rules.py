@@ -16,7 +16,7 @@ from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import Advice, check, classify_risk
 from hybriddb_rehearser.values import read as read_values, sent
-from hybriddb_rehearser.logic import looks_up, per_call, reads_table, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
+from hybriddb_rehearser.logic import counted, looks_up, per_call, reads_table, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -118,6 +118,18 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(judge([10.0], [9.5], [60])[0], "rejected")
         self.assertEqual(judge([0.02], [0.01], [60])[0], "rejected")        # noise
         self.assertEqual(judge([10.0, 1.0], [1.0, 5.0], [60, 1])[0], "rejected")
+
+    def test_the_gain_is_judged_on_the_queries_that_search_by_the_column(self):
+        index = parse_action("CREATE INDEX ON public.t (mode)")
+        queries = ["SELECT count(*) FROM t WHERE mode = $1", "SELECT sum(price) FROM t"]
+        self.assertEqual(counted(index, queries), [True, False])
+        self.assertEqual(counted(index, queries[1:]), [True])             # none recognised: all count
+        self.assertEqual(counted(parse_action("ANALYZE public.t"), queries), [True, True])
+        # A large query the index cannot serve must not hide the gain of the one it can.
+        self.assertEqual(judge([40.0, 300.0], [20.0, 300.0], [1, 1])[0], "rejected")
+        self.assertEqual(judge([40.0, 300.0], [20.0, 300.0], [1, 1], [True, False])[0], "verified")
+        # It still counts if the index makes it slower.
+        self.assertIn("slower", judge([40.0, 10.0], [20.0, 20.0], [1, 1], [True, False])[1])
 
     def test_smaller_versions_are_tried(self):
         action = parse_action("CREATE INDEX ON t (a, b) INCLUDE (c)")

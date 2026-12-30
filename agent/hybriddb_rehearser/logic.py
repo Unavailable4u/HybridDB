@@ -128,15 +128,30 @@ def per_call(times: list[list[float]], real: bool, weights: list[int] | None = N
     return statistics.median(t for value in times for t in value)
 
 
-def judge(before: list[float], after: list[float], calls: list[int]) -> tuple[str, str, float]:
-    """Compare median times per query, weighted by how often each query runs."""
-    total_before = sum(t * c for t, c in zip(before, calls))
-    total_after = sum(t * c for t, c in zip(after, calls))
+def counted(action: Action, queries: list[str]) -> list[bool]:
+    """Which replayed queries the gain is judged on: those that search by the index's first column. For ANALYZE,
+    or if none is recognised as doing so, all of them."""
+    if action.kind == "index":
+        marks = [looks_up(q, action.key_names[0]) for q in queries]
+        if any(marks):
+            return marks
+    return [True] * len(queries)
+
+
+def judge(before: list[float], after: list[float], calls: list[int],
+          marks: list[bool] | None = None) -> tuple[str, str, float]:
+    """Compare median times per query, weighted by how often each query runs.
+
+    The gain is that of the marked queries, or of all without marks. Every query is checked for getting slower."""
+    chosen = [(b, a, c) for b, a, c, m in zip(before, after, calls, marks or [True] * len(calls)) if m]
+    total_before = sum(b * c for b, _, c in chosen)
+    total_after = sum(a * c for _, a, c in chosen)
+    runs = sum(c for _, _, c in chosen)
     ratio = total_after / total_before if total_before else 1.0
-    summary = f"{total_before / sum(calls):.3f} ms to {total_after / sum(calls):.3f} ms per call"
+    summary = f"{total_before / runs:.3f} ms to {total_after / runs:.3f} ms per call"
     if any(a > b * MAX_SLOWDOWN and a - b > 0.5 for b, a in zip(before, after)):
         return "rejected", f"a query got slower; average {summary}", ratio
-    saved = (total_before - total_after) / sum(calls)
+    saved = (total_before - total_after) / runs
     if ratio <= 1 - MIN_GAIN and saved >= MIN_SAVED_MS:
         return "verified", summary, ratio
     return "rejected", f"no clear gain: {summary}", ratio

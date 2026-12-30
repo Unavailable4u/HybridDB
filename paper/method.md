@@ -37,6 +37,10 @@ with their values, and the rehearser runs up to 20 of those logged under the que
 the average over them. It does not save them, and leaves out any text holding a semicolon. Otherwise it guesses, with two samples of up to 20 values from the table, one drawn from rows
 and one from distinct values, taking the middle timing of each.
 
+For an index, the gain is that of the replayed queries that search by its first column (all of them if none is
+recognised as doing so). The others are replayed only to see that they do not get slower. Before the TPC-H run the
+gain was averaged over every replayed query; see the [experiment log](experiment-log.md).
+
 A suggestion is verified only if, weighted by call counts:
 
 - reads are at least 20% and 0.1 ms per call faster (with guessed values, in one of the two samples);
@@ -82,6 +86,9 @@ column, timed together. The live check watches all the queries that read the tab
 - Nine synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing
   failures, to test the fixes.
 - The same project wrote the system, the cases and the measure of truth.
+- Each synthetic case has one read statement, so those cases could not show how rehearsal treats a table that
+  several different queries read.
+- The rehearsal's rule for which queries count was changed after seeing the TPC-H results.
 - "Helps" starts at 10% in the evaluation's first table and at 20% in the system, so both are reported.
 - Rehearsal replays single statements, not recorded traffic: no concurrency, order or timing. Without the log,
   even the values are guessed.

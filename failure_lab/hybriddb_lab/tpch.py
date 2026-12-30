@@ -147,9 +147,10 @@ def one_candidate(table: str, column: str, run: int, queries: dict[int, str], wa
         number = add_advice(conn, advice)
     program("hybriddb_rehearser", watch_s=watch_s, database=DATABASE)
     with connect(DATABASE) as conn:
-        rehearsal = conn.execute("SELECT verdict, summary FROM hybriddb.rehearsals WHERE advice_id = %s "
+        rehearsal = conn.execute("SELECT verdict, summary, detail FROM hybriddb.rehearsals WHERE advice_id = %s "
                                  "ORDER BY id DESC LIMIT 1", (number,)).fetchone()
         record["verdict"], record["rehearsal"] = rehearsal["verdict"], rehearsal["summary"]
+        record["replayed"] = (rehearsal["detail"] or {}).get("queries", [])
         if record["verdict"] != "verified":      # the live check is tried on its own all the same
             pretend_rehearsal(conn, number, advice.suggested_sql)
 
@@ -195,7 +196,7 @@ def main() -> int:
             return 1
         server = admin.execute("SHOW server_version").fetchone()["server_version"]
         try:
-            say(f"loading TPC-H at scale {scale}...")
+            say(f"code {os.environ.get('HYBRIDDB_CODE') or 'unknown'}; loading TPC-H at scale {scale}...")
             build(admin, options.data)
             with connect(DATABASE) as conn:
                 columns = [(r["table"], r["column"]) for r in conn.execute(
@@ -222,7 +223,7 @@ def main() -> int:
                         record = {"study": "tpch", "case": f"{table}({column})", "run": run,
                                   "error": str(error)[:800]}
                         say(f"    failed: {error}")
-                    record.update(server=server, scale=scale)
+                    record.update(server=server, scale=scale, code=os.environ.get("HYBRIDDB_CODE", ""))
                     records.append(record)
                     print(json.dumps(record), flush=True)
         finally:

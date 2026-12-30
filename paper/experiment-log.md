@@ -605,6 +605,67 @@ which showed more gain than the application's own traffic got.
 - One trial of three of them in the container, after the predictions, with a 30 s watch: lineitem(l_shipdate),
   orders(o_custkey), part(p_size). Every check rejected all three. Not a result, and not predictions for these.
 - Changed before the run: the rehearser replays the queries that could use an index first, as it replays only five.
+- Commit: f1df349
+- Runs and results: 42 candidates, 1 run, none failed (`paper/results/tpch-20261230-080117.jsonl`), PostgreSQL 18.7.
+  All rehearsals used real values. 5 candidates helped, 34 did not, 3 were unclear. The median share of the time
+  with the index was 1.00. Line at 10%:
+
+  | Policy | Right | Kept a bad index | Missed a good one | Unclear | Built for nothing |
+  |---|---|---|---|---|---|
+  | Do nothing | 34 | 0 | 5 | 3 | 0 |
+  | Apply directly | 5 | 34 | 0 | 3 | 34 |
+  | Planner's estimate alone | 35 | 0 | 4 | 3 | 0 |
+  | Rehearsal alone | 34 | 0 | 5 | 3 | 0 |
+  | Live check alone | 37 | 0 | 2 | 3 | 34 |
+  | Rehearsal and live check | 34 | 0 | 5 | 3 | 0 |
+
+  At 20%, 2 candidates helped. The live check alone was right on 41 (1 bad index kept), the planner's estimate on
+  39, rehearsal alone and both together on 40.
+- Predictions: 1 held. 2 failed: the planner's estimate kept no index that did not help. 3 held, but trivially
+  (none against none). 4 held. 5 failed: rehearsal missed all 5 of the indexes that helped.
+- Rehearsal verified nothing, so it was no different from doing nothing, and putting it before the live check
+  threw away the 3 good indexes that check kept: lineitem(l_partkey), lineitem(l_shipmode) and
+  partsupp(ps_supplycost).
+- Cause: the rehearser replays up to five queries that read the table, and averaged the gain over all of them. A
+  benchmark table is read by many queries, most of which cannot use a given index, and some take hundreds of
+  milliseconds. For l_shipinstruct one replayed query could use the index. The live check and the truth count
+  only queries that search by the column. Seen by replaying the five helpful candidates again in the container
+  (PostgreSQL 16) and reading what rehearsal had timed. The synthetic cases could not show this: each has one
+  read statement.
+- Conclusion: on this benchmark the live check alone was the best check, and the planner's estimate did better
+  than rehearsal, by one
+  index. The earlier finding that rehearsal and live check together do best did not carry over.
+
+## 2026-12-30: TPC-H a second time, same code
+
+- Commit: 3879739 (the same program as f1df349)
+- Meant to be the run below. The program that ran did not have the change (the records show the old
+  rehearser), so this repeated the run above. It is kept as a repeat.
+- Runs and results: 42 candidates, 1 run, none failed (`paper/results/tpch-20261230-134804.jsonl`).
+- Compared with the first run: rehearsal's verdict, the live check's decision and the planner's decision were the
+  same for all 42. The same 5 candidates helped. The truth label was the same for 38; the other 4 moved between
+  "no difference" and "unclear", leaving 32 that did not help and 5 unclear. Rehearsal's reason was "a query got
+  slower" for 6 candidates, against 11 before.
+- Conclusion: the TPC-H result repeats on this machine.
+
+## 2026-12-30: TPC-H again, rehearsal judging only the queries that search by the column (not yet run)
+
+- Commit:
+- **This change was made after seeing the run above.** A rerun shows whether it does what the cause says it should.
+  It is not a clean test of the system; that needs a workload nobody has looked at.
+- Change: the gain is averaged over the replayed queries that search by the index's first column. The others are
+  only checked for getting slower. The 20% line is as it was.
+- Setup: as above.
+- Already seen when the predictions were written: the first run, and the five helpful candidates' rehearsal
+  timings in the container, before the change. The repeat above came in afterwards, and the predictions were not
+  changed.
+- Predictions (written before any run of the changed code):
+  1. Rehearsal verifies lineitem(l_shipmode) and partsupp(ps_supplycost).
+  2. It still rejects lineitem(l_receiptdate), whose own queries gained about 11%, under the 20% line.
+  3. Rehearsal alone keeps at most 2 indexes that do not help or are unclear.
+  4. Rehearsal and live check together keep at most 1 index that does not help.
+- One trial of two candidates in the container, after the predictions, with a 10 s watch: rehearsal verified
+  lineitem(l_shipmode) and rejected lineitem(l_shipdate). Not a result, though it bears on prediction 1.
 - Runs and results:
 - Conclusion:
 

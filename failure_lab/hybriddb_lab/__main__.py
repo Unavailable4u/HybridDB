@@ -289,6 +289,7 @@ def one_run(admin, case: Case, run: int, config: Config, use_model: bool, watch_
     record = {"case": case.name, "trap": case.trap, "run": run, "watch_s": watch_s,
               "source": "model" if use_model else "fixed", "model": config.model if use_model else None,
               "server": admin.execute("SHOW server_version").fetchone()["server_version"],
+              "code": os.environ.get("HYBRIDDB_CODE", ""),
               "candidate": None, "verdict": None, "live": None}
     build(admin, case, run)
     seen = observe(case, run, guess)
@@ -361,6 +362,7 @@ def gap_study(admin, case: Case, run: int):
         say(f"    gap {gap} ms")
         yield {"study": "gap", "case": case.name, "run": run, "gap_ms": gap,
                "server": admin.execute("SHOW server_version").fetchone()["server_version"],
+              "code": os.environ.get("HYBRIDDB_CODE", ""),
                "truth": measure_truth(case, action, run, gap / 1000)}
 
 
