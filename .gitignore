@@ -1,4 +1,5 @@
 .env
+.tpch/
 __pycache__/
 *.pyc
 results/

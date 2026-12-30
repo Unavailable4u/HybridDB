@@ -570,14 +570,41 @@ which showed more gain than the application's own traffic got.
 - **Gap found:** write cost was not measured for either. The rehearser times inserts of copied rows, which a
   primary key that is not generated refuses. Most real tables have such keys. The live check still measures it.
 
-## 2026-12-30: replaying statements as sent (check on PostgreSQL 18, not yet run)
+## 2026-12-30: replaying statements as sent (check on PostgreSQL 18)
 
-- Commit:
+- Commit: 1774e20
 - Question: do earlier verdicts stay the same now that the statements themselves are replayed?
 - Predictions (written before the run): common_only and range_wide are rejected, join is verified, in every run,
   all with real values.
 - Setup: `make values-on`, `make experiment CASE="common_only range_wide join"`. 3 runs.
 - One trial run of each case in the container, after the predictions, to see that they run. Not a result.
+- Runs and results: 9 case runs, none failed (`paper/results/20261230-063650.jsonl`). common_only and range_wide
+  rejected and join verified in every run, all with real values.
+- Prediction held.
+- Conclusion: the change in how statements are replayed did not move these verdicts on PostgreSQL 18.
+
+## 2026-12-30: TPC-H, every searched column as a candidate index (not yet run)
+
+- Commit:
+- Question: on a benchmark whose queries and candidates the author did not design, what does each check catch and
+  miss?
+- Setup: `make tpch-data`, `make values-on`, `make tpch`. TPC-H at scale 0.1, 20 queries (q17 and q20 are left
+  out: without extra indexes they take about 100 times as long as the others, and would be all that is measured).
+  One fixed set of query values. No writes. 1 run.
+- Candidates: one single-column index for every column that some query searches, joins, groups or sorts by, unless
+  an index already begins with it.
+- Truth: the queries that search by the column, timed together in 11 paired rounds with and without the index,
+  sent 50 ms apart. "Helps" from 10% faster.
+- Predictions (written before any code for this experiment):
+  1. For more than half of the candidates the index does not help.
+  2. The planner estimate keeps at least 3 indexes that do not help.
+  3. Rehearsal alone keeps no more of them than the planner estimate does.
+  4. Rehearsal and live check together keep at most 2.
+  5. Rehearsal alone misses at most 2 of the indexes that help.
+- The rule gave 42 candidates.
+- One trial of three of them in the container, after the predictions, with a 30 s watch: lineitem(l_shipdate),
+  orders(o_custkey), part(p_size). Every check rejected all three. Not a result, and not predictions for these.
+- Changed before the run: the rehearser replays the queries that could use an index first, as it replays only five.
 - Runs and results:
 - Conclusion:
 

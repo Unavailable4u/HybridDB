@@ -28,7 +28,7 @@ one standard form so that the same idea stays one entry.
 ## 3. Rehearse
 
 The rehearser takes a physical copy of the running database. It replays up to five `SELECT` statements that
-read the table, as the role that first ran each. With guessed values these must be one-table statements with
+read the table, those that search by the index's first column first, as the role that first ran each. With guessed values these must be one-table statements with
 equality filters; with logged values they may also be ranges and joins. It times each with `EXPLAIN ANALYZE`
 before and after the change. It also tries shorter versions of the index.
 
@@ -71,6 +71,11 @@ estimated query cost: it keeps the index if the estimate for 50 reads like the o
 
 A second set of cases is a grid: the share of rows the asked key holds, crossed with the rows updated for each
 read.
+
+**TPC-H.** Scale 0.1, without q17 and q20, which would take nearly all the measured time without extra indexes.
+The candidates are chosen by rule: one single-column index for every column that some query searches, joins,
+groups or sorts by, unless an index already begins with it. For each, the truth is the queries that search by that
+column, timed together. The live check watches all the queries that read the table. There are no writes.
 
 ## Limits of this method
 

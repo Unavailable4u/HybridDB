@@ -36,6 +36,9 @@ jobs:
           make experiment RUNS=1 CASE=read_heavy
           ! grep -q '"error"' paper/results/*.jsonl
           grep -q 'real values' paper/results/*.jsonl
+          make tpch-data SF=0.01
+          make tpch ONLY=orders.o_orderdate WATCH=10
+          ! grep -q '"error"' paper/results/tpch-*.jsonl
           make values-off
       - if: failure()
         run: docker compose logs db

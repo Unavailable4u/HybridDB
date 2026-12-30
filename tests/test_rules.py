@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
+from hybriddb_lab.tpch import candidate_columns, searching
 from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
@@ -212,6 +213,20 @@ class RangeAndJoinTests(unittest.TestCase):
         self.assertIn("JOIN lab.t", texts["join"])
         self.assertIn("key >= ", texts["range_narrow"])
         self.assertIn("key >= ", texts["range_wide"])
+
+
+class BenchmarkTests(unittest.TestCase):
+    QUERIES = {1: "SELECT sum(l_tax) FROM\n    lineitem\nWHERE\n    l_shipdate <= CAST('1998-09-02' AS date)",
+               4: "SELECT count(*) FROM orders WHERE o_orderdate >= '1993-07-01' AND EXISTS "
+                  "(SELECT * FROM lineitem WHERE l_orderkey = o_orderkey)"}
+
+    def test_candidates_are_the_searched_columns_without_an_index(self):
+        columns = [("lineitem", "l_orderkey"), ("lineitem", "l_tax"), ("lineitem", "l_shipdate"),
+                   ("orders", "o_orderkey"), ("orders", "o_orderdate")]
+        indexed = {("lineitem", "l_orderkey"), ("orders", "o_orderkey")}
+        self.assertEqual(candidate_columns(columns, indexed, self.QUERIES),
+                         [("lineitem", "l_shipdate"), ("orders", "o_orderdate")])
+        self.assertEqual(searching(self.QUERIES, "orders", "o_orderdate"), [4])
 
 
 class AdviceLifecycleTests(unittest.TestCase):

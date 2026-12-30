@@ -2,6 +2,7 @@
 on it, then measures separately whether the index truly helped. Records go to stdout, one JSON object a line;
 progress and the summary go to stderr."""
 import argparse
+import itertools
 import json
 import os
 import random
@@ -128,10 +129,10 @@ def ask_model(seen: dict, config: Config) -> list[Advice]:
             time.sleep(wait)
 
 
-def program(*arguments: str, watch_s: int, guess: bool = False) -> str:
+def program(*arguments: str, watch_s: int, guess: bool = False, database: str = DATABASE) -> str:
     """The same commands a person runs, pointed at the experiment database."""
     # A few seconds of traffic stand for a day here, so the wait before removing an unused index shrinks too.
-    environment = {**os.environ, "HYBRIDDB_DATABASE": DATABASE, "HYBRIDDB_WATCH_S": str(watch_s),
+    environment = {**os.environ, "HYBRIDDB_DATABASE": database, "HYBRIDDB_WATCH_S": str(watch_s),
                    "HYBRIDDB_PATIENCE_S": str(watch_s), "HYBRIDDB_GUESS": "1" if guess else ""}
     result = subprocess.run([sys.executable, "-m", *arguments], env=environment, capture_output=True, text=True)
     if result.returncode:
@@ -140,20 +141,18 @@ def program(*arguments: str, watch_s: int, guess: bool = False) -> str:
 
 
 class Traffic:
-    """Keeps the later traffic running while the applier watches."""
+    """Keeps the application's traffic running while the applier watches."""
 
-    def __init__(self, mix: Mix, run: int):
-        self.mix, self.rng = mix, random.Random(1000 + run)
+    def __init__(self, database: str, statements):
+        self.database, self.statements = database, statements
         self.stop, self.error = threading.Event(), None
         self.thread = threading.Thread(target=self.send)
 
     def send(self):
         try:
-            with connect(DATABASE, ROLE) as app:
-                steps, position = self.mix.cycle(), 0
+            with connect(self.database, ROLE) as app:
                 while not self.stop.is_set():
-                    app.execute(statement(self.mix, steps[position % len(steps)], self.rng))
-                    position += 1
+                    app.execute(next(self.statements))
                     time.sleep(PAUSE_S)
         except psycopg.Error as error:
             self.error = error
@@ -169,54 +168,66 @@ class Traffic:
 
 
 def measure_truth(case: Case, action: logic.Action, run: int, gap_s: float = PAUSE_S) -> dict:
-    """Time the same later traffic with and without the index, in pairs taken one right after the other, sending
-    it as the application does, with its gaps. A back-to-back timing is recorded too. Nothing here uses
-    HybridDB's figures."""
+    """Time the same later traffic with and without the index. Nothing here uses HybridDB's figures."""
     steps = case.later.cycle()
     while len(steps) < 40:
         steps += case.later.cycle()
     rng = random.Random(2000 + run)
     batch = [statement(case.later, step, rng) for step in steps]
+    with connect(DATABASE) as conn:
+        truth = paired(conn, "lab.t", action, batch, gap_s)
+    del truth["per_statement"]
+    return truth
+
+
+def paired(conn, table: str, action: logic.Action, batch: list, gap_s: float) -> dict:
+    """One batch of statements, with and without the index, in pairs taken one right after the other, sent as the
+    application sends them, with its gaps. A back-to-back timing is recorded too."""
     times = {False: [], True: []}
     paced = {False: [], True: []}
-    with connect(DATABASE) as conn:
-        for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
-                                "WHERE indrelid = 'lab.t'::regclass AND NOT indisprimary").fetchall():
-            conn.execute(f"DROP INDEX {row['name']}")
-        conn.execute("CHECKPOINT")      # so writing out the loaded data does not fall inside some timings only
-        for round_number in range(ROUNDS + 1):
-            for indexed in ((False, True) if round_number % 2 else (True, False)):
-                if indexed:
-                    conn.execute(action.sql("lab_truth"))
-                conn.execute("VACUUM ANALYZE lab.t")
-                with conn.transaction(force_rollback=True):
-                    started = time.perf_counter()
-                    for query in batch:
-                        conn.execute(query)
-                    if round_number:              # the first round only warms the cache
-                        times[indexed].append((time.perf_counter() - started) * 1000)
-                conn.execute("VACUUM ANALYZE lab.t")
-                if round_number:                  # the same batch, sent as the application sends it: this one scores
-                    paced[indexed].append(paced_time(conn, batch, gap_s))
-                if indexed:
-                    conn.execute("DROP INDEX lab.lab_truth")
+    each = {False: [], True: []}
+    for row in conn.execute("SELECT indexrelid::regclass::text AS name FROM pg_index "
+                            "WHERE indrelid = %s::regclass AND NOT indisprimary", (table,)).fetchall():
+        conn.execute(f"DROP INDEX {row['name']}")
+    conn.execute("CHECKPOINT")      # so writing out the loaded data does not fall inside some timings only
+    for round_number in range(ROUNDS + 1):
+        for indexed in ((False, True) if round_number % 2 else (True, False)):
+            if indexed:
+                conn.execute(action.sql("lab_truth"))
+            conn.execute(f"VACUUM ANALYZE {table}")
+            with conn.transaction(force_rollback=True):
+                started = time.perf_counter()
+                for query in batch:
+                    conn.execute(query)
+                if round_number:              # the first round only warms the cache
+                    times[indexed].append((time.perf_counter() - started) * 1000)
+            conn.execute(f"VACUUM ANALYZE {table}")
+            if round_number:                  # the same batch, sent as the application sends it: this one scores
+                spent = paced_times(conn, batch, gap_s)
+                paced[indexed].append(sum(spent))
+                each[indexed].append(spent)
+            if indexed:
+                conn.execute(f"DROP INDEX {action.schema}.lab_truth")
+    per_statement = [[round(statistics.median(spent[i] for spent in each[indexed]), 2) for indexed in (False, True)]
+                     for i in range(len(batch))]
     return {"without_ms": round(statistics.median(paced[False]), 2),
             "with_ms": round(statistics.median(paced[True]), 2),
             "statements": len(batch),
             **score.compare(paced[False], paced[True]),
-            "back_to_back": score.compare(times[False], times[True])}
+            "back_to_back": score.compare(times[False], times[True]),
+            "per_statement": per_statement}
 
 
-def paced_time(conn, batch: list, gap_s: float) -> float:
+def paced_times(conn, batch: list, gap_s: float) -> list[float]:
     """Each statement of the batch after the application's usual gap, the gaps not counted. Rolled back."""
-    spent = 0.0
+    spent = []
     with conn.transaction(force_rollback=True):
         for query in batch:
             time.sleep(gap_s)
             started = time.perf_counter()
             conn.execute(query)
-            spent += time.perf_counter() - started
-    return spent * 1000
+            spent.append((time.perf_counter() - started) * 1000)
+    return spent
 
 
 def planner_estimate(case: Case, run: int, action: logic.Action) -> float:
@@ -243,11 +254,24 @@ def add_advice(conn, advice: Advice) -> int:
     ).fetchone()["id"]
 
 
-def apply(case: Case, run: int, advice_id: int, watch_s: int) -> dict:
-    with Traffic(case.watched or case.later, run):
-        program("hybriddb_applier", "apply", str(advice_id), watch_s=watch_s)
-    with connect(DATABASE) as conn:
+def watched_apply(database: str, statements, advice_id: int, watch_s: int) -> dict:
+    """The normal apply, while the application's traffic runs."""
+    with Traffic(database, statements):
+        program("hybriddb_applier", "apply", str(advice_id), watch_s=watch_s, database=database)
+    with connect(database) as conn:
         return conn.execute("SELECT status, reason FROM hybriddb.changes ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def apply(case: Case, run: int, advice_id: int, watch_s: int) -> dict:
+    mix, rng = case.watched or case.later, random.Random(1000 + run)
+    statements = (statement(mix, step, rng) for step in itertools.cycle(mix.cycle()))
+    return watched_apply(DATABASE, statements, advice_id, watch_s)
+
+
+def pretend_rehearsal(conn, number: int, suggested_sql: str) -> None:
+    """The applier insists on a passed rehearsal. To try the live check alone, the database is told of one."""
+    conn.execute("INSERT INTO hybriddb.rehearsals (advice_id, sql, verdict, summary, detail) "
+                 "VALUES (%s, %s, 'verified', 'skipped by the experiment', '{}')", (number, suggested_sql))
 
 
 def live_alone(admin, case: Case, run: int, advice: Advice, watch_s: int) -> dict:
@@ -256,9 +280,7 @@ def live_alone(admin, case: Case, run: int, advice: Advice, watch_s: int) -> dic
     observe(case, run)
     with connect(DATABASE) as conn:
         number = add_advice(conn, advice)
-        # The applier insists on a passed rehearsal, so this database is told there was one.
-        conn.execute("INSERT INTO hybriddb.rehearsals (advice_id, sql, verdict, summary, detail) "
-                     "VALUES (%s, %s, 'verified', 'skipped by the experiment', '{}')", (number, advice.suggested_sql))
+        pretend_rehearsal(conn, number, advice.suggested_sql)
     return apply(case, run, number, watch_s)
 
 

@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment probe test reset
+.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -82,6 +82,25 @@ experiment:
 	@out=paper/results/$$(date +%Y%m%d-%H%M%S).jsonl; \
 	docker compose exec -T -u postgres $(if $(MODEL),-e LLM_MODEL=$(MODEL)) db env PYTHONPATH=/opt/hybriddb \
 	    python3 -u -m hybriddb_lab --runs $(RUNS) $(if $(ASK_MODEL)$(MODEL),--ask-model) $(foreach c,$(CASE),--case $(c)) $(if $(GRID),--grid) $(if $(GAPS),--gaps) $(if $(GUESS),--guess) $(if $(WATCH),--watch $(WATCH)) > $$out; \
+	status=$$?; echo "Records saved in $$out"; exit $$status
+
+# TPC-H: the tables and queries are fetched into .tpch/, in a throwaway container. SF= sets the size.
+SF ?= 0.1
+tpch-data:
+	@mkdir -p .tpch
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/.tpch:/data" \
+	    -v "$(CURDIR)/failure_lab/tpch_fetch.py:/fetch.py:ro" python:3.13-slim python /fetch.py /data $(SF)
+
+# Every column the benchmark's queries search by, tried as an index. Needs `make values-on` first. Takes hours.
+# ONLY="orders.o_orderdate" tries the named ones; WATCH= sets how long the applier watches (120).
+tpch:
+	@test -f .tpch/scale || { echo 'run "make tpch-data" first'; exit 1; }
+	docker compose exec -T -u postgres db rm -rf /tmp/tpch
+	docker compose cp .tpch db:/tmp/tpch
+	@mkdir -p paper/results
+	@out=paper/results/tpch-$$(date +%Y%m%d-%H%M%S).jsonl; \
+	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_lab.tpch \
+	    $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) --runs $(if $(filter command line,$(origin RUNS)),$(RUNS),1) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
 
 demo:

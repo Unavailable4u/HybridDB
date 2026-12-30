@@ -129,6 +129,7 @@ make experiment CASE=write_steady WATCH=150   # one case, watched for longer
 make experiment GRID=1 WATCH=60      # rows matched crossed with rows written, 12 cells; takes hours
 make experiment GAPS=1               # what an index is worth at gaps of 0 to 200 ms between queries
 make experiment GUESS=1              # rehearsal guesses its values instead of replaying real ones
+make tpch-data && make tpch          # TPC-H: every column its queries search by, tried as an index; hours
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

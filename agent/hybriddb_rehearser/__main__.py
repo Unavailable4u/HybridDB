@@ -116,6 +116,8 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
     a sample of them was logged, and otherwise the recorded query with values taken from the table."""
     found = []
     table = sql.Identifier(action.schema, action.table)
+    if action.kind == "index":      # those that could use the index go first, as only a few are replayed
+        statements = sorted(statements, key=lambda s: not logic.looks_up(s["query"], action.key_names[0]))
     for statement in statements:
         if not logic.reads_table(statement["query"], action.schema, action.table):
             continue

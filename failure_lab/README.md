@@ -37,6 +37,10 @@ them from the table instead.
 
 `make experiment CASE="range_narrow range_wide join"` runs three cases whose reads are not a lookup of one key.
 
+`make tpch-data` then `make tpch` runs TPC-H instead (scale 0.1, without q17 and q20): a candidate index for every
+column a query searches by, chosen by rule, each through the same checks. The data and query text are fetched into
+`.tpch/` and not kept in the repository.
+
 Six policies are scored: do nothing, apply directly, planner estimate (keep the index if PostgreSQL's estimated
 cost for the observed reads falls by 20%), rehearse only, apply and watch (no rehearsal), and rehearse and watch. A column counts indexes built on the real database for no gain, even if removed later.
 They are scored twice, with "faster" starting at 10% and at 20%. A last table counts what
