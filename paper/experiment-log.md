@@ -536,9 +536,9 @@ which showed more gain than the application's own traffic got.
   check alone, and built far less for nothing (6 against 29 at 10%). It cannot see traffic that changes later;
   there the live check is still needed. Most of these cases keep their traffic the same, which flatters it.
 
-## 2026-12-30: ranges and joins (not yet run)
+## 2026-12-30: ranges and joins
 
-- Commit:
+- Commit: 382b18c
 - Question: with real values, do the two checks still work when a read is a range of keys or a join?
 - Change: a query with logged values is replayed whatever its form. The live check counts a SELECT that reads the
   table and searches by the indexed column. Three new cases: range_narrow, range_wide (40% of the rows), join.
@@ -547,6 +547,36 @@ which showed more gain than the application's own traffic got.
   2. The live check keeps the index in range_narrow and join, and removes it in range_wide.
   3. The truth is "helps" for range_narrow and join, and not "helps" for range_wide.
 - Setup: `make values-on`, `make experiment CASE="range_narrow range_wide join"`. 3 runs.
+- One trial run of each case in the container, after the predictions, to see that they run. Not a result.
+- Runs and results: 9 case runs, none failed (`paper/results/20261230-055133.jsonl`). All used real values.
+  Share of the time with the index: range_narrow 0.13 to 0.14, join 0.13 to 0.17, range_wide 1.03 to 1.04.
+  Rehearsal verified range_narrow and join and rejected range_wide in every run; the live check kept, kept and
+  removed. The planner's estimate was also right in all 9.
+- All three predictions held.
+- Conclusion: both checks work on ranges and a join with real values. These are easy cases: nothing in them
+  misleads any check.
+
+## 2026-12-30: what a standard benchmark needs (a probe, not a result)
+
+- Setup: TPC-H at scale 0.1 (`tpchgen-cli` 2; queries from DuckDB's `extension/tpch`), PostgreSQL 16 in the
+  container, each of the 22 queries sent 5 times.
+- Found: PostgreSQL's recorded form of a query could be prepared again for only 16 of 22. Matching logged lines
+  to it by text found values for 19. All 22 had a log line carrying the query's own id.
+- Also: q17 and q20 took 18 s and 29 s, every other query under 0.3 s. A benchmark run has to plan for that.
+- Change: the rehearser takes each logged statement as it was sent, matched by query id, and runs that. A text
+  holding a semicolon is left out, so that nothing but the one statement can run.
+- Tried after the change: the rehearser ran the benchmark's queries on a copy and verified an index on
+  lineitem(l_partkey) (q17 and q20 from 17 s and 29 s to under 0.1 s) and rejected one on orders(o_orderdate).
+- **Gap found:** write cost was not measured for either. The rehearser times inserts of copied rows, which a
+  primary key that is not generated refuses. Most real tables have such keys. The live check still measures it.
+
+## 2026-12-30: replaying statements as sent (check on PostgreSQL 18, not yet run)
+
+- Commit:
+- Question: do earlier verdicts stay the same now that the statements themselves are replayed?
+- Predictions (written before the run): common_only and range_wide are rejected, join is verified, in every run,
+  all with real values.
+- Setup: `make values-on`, `make experiment CASE="common_only range_wide join"`. 3 runs.
 - One trial run of each case in the container, after the predictions, to see that they run. Not a result.
 - Runs and results:
 - Conclusion:

@@ -107,7 +107,7 @@ def reads_table(query: str, schema: str, table: str) -> bool:
     """A SELECT that takes rows from the table, alone or with others."""
     q = " ".join(query.split())
     name = rf'(?:"?{re.escape(schema)}"?\.)?"?{re.escape(table)}"?(?![\w."$])'
-    return bool(re.match(r"select\b", q, re.IGNORECASE)
+    return bool(re.match(r"(?:select|with)\b", q, re.IGNORECASE)
                 and re.search(rf"(?:\bfrom|\bjoin|,)\s*(?:only\s+)?{name}", q, re.IGNORECASE))
 
 
@@ -117,13 +117,14 @@ def looks_up(query: str, column: str) -> bool:
     return bool(re.search(rf'\b(?:where|on|by)\b.*(?<![\w$])"?{re.escape(column)}"?(?![\w$])', q, re.IGNORECASE))
 
 
-def per_call(times: list[list[float]], real: bool) -> float:
+def per_call(times: list[list[float]], real: bool, weights: list[int] | None = None) -> float:
     """One query's time, from the timings of each value tried.
 
     Real values come in the proportion the application sends them, so the average over them is what a call costs.
     Guessed values do not, and one slow value among them should not decide, so there the middle timing is taken."""
     if real:
-        return statistics.mean(statistics.median(t) for t in times)
+        weights = weights or [1] * len(times)
+        return sum(statistics.median(t) * w for t, w in zip(times, weights)) / sum(weights)
     return statistics.median(t for value in times for t in value)
 
 

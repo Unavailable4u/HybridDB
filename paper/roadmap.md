@@ -20,7 +20,10 @@ get through, and which good ones are stopped by mistake?
 - [x] Run all cases again with that timing ([findings](findings.md))
 - [x] Vary the gap between queries and see how the value of an index changes
 - [x] Let rehearsal replay the values the application really sent
-- [ ] Replay ranges and joins (built, not yet run)
+- [x] Replay ranges and joins
+- [x] Replay statements as they were sent, so that benchmark queries can be run (check on PostgreSQL 18 pending)
+- [ ] Measure write cost in rehearsal for tables whose primary key is not generated (it is skipped today)
+- [ ] TPC-H experiment: many candidate indexes, each through every check
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
 - [ ] Baseline: an existing index tool

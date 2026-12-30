@@ -24,7 +24,8 @@ SELECT s.queryid::text AS id, s.query, s.calls, r.rolname
   FROM public.pg_stat_statements s
   JOIN pg_roles r ON r.oid = s.userid
  WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-   AND s.query ~* '^\\s*select\\y'
+   AND s.query ~* '^\\s*(select|with)\\y'
+   AND s.query !~* '\\y(insert|update|delete|merge)\\y|\\yfor\\s+(share|key\\s+share|no\\s+key)\\y'
    AND r.rolname <> 'hybriddb_agent'
  ORDER BY s.total_exec_time DESC
  LIMIT 200
@@ -72,26 +73,26 @@ def table_info(conn, action: logic.Action) -> dict | None:
         (action.schema, action.table)).fetchone()
 
 
-def execute(statement: str, row: tuple) -> sql.Composable:
-    call = sql.SQL(statement)
-    if row:
-        call += sql.SQL("({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
-    return call
+def explain(conn, statement: str, row: tuple, analyze: bool):
+    """EXPLAIN of one call: a statement as sent, or one with $1, $2... and the values for them."""
+    how = "EXPLAIN (ANALYZE, FORMAT JSON) " if analyze else "EXPLAIN (FORMAT JSON) "
+    if not row:
+        return conn.execute(how + statement).fetchone()
+    conn.execute("PREPARE hybriddb_try AS " + statement.rstrip("; \n"))
+    call = sql.SQL(how + "EXECUTE hybriddb_try({})").format(sql.SQL(", ").join(map(sql.Literal, row)))
+    plan = conn.execute(call).fetchone()
+    conn.execute("DEALLOCATE hybriddb_try")
+    return plan
 
 
-def runs(conn, query: str, row: tuple) -> bool:
-    """Whether the recorded text can be run again. Some are not valid once their constants are taken out."""
+def runs(conn, statement: str, row: tuple) -> bool:
+    """Whether a call can be run again here. Planning it runs nothing."""
     try:
-        conn.execute("PREPARE hybriddb_check AS " + query.rstrip("; \n"))
-    except psycopg.Error:
-        return False
-    try:
-        conn.execute(execute("EXPLAIN EXECUTE hybriddb_check", row))
+        explain(conn, statement, row, analyze=False)
         return True
     except psycopg.Error:
+        conn.execute("DEALLOCATE ALL")
         return False
-    finally:
-        conn.execute("DEALLOCATE hybriddb_check")
 
 
 def guess(conn, table: sql.Identifier, columns: list[str]) -> tuple[list, list]:
@@ -111,24 +112,29 @@ def guess(conn, table: sql.Identifier, columns: list[str]) -> tuple[list, list]:
 
 
 def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[dict], real: dict) -> list[dict]:
-    """The application's own queries on this table, with values to run them with: the ones it really sent where
-    a sample of them was logged, and otherwise values taken from the table."""
+    """The application's own queries on this table, each with the calls to run: the ones it really sent where
+    a sample of them was logged, and otherwise the recorded query with values taken from the table."""
     found = []
     table = sql.Identifier(action.schema, action.table)
     for statement in statements:
-        sent = (real.get(statement["id"])
-                if logic.reads_table(statement["query"], action.schema, action.table) else None)
+        if not logic.reads_table(statement["query"], action.schema, action.table):
+            continue
+        # Guessing values needs to know which column each one belongs to.
+        columns = logic.bind_columns(statement["query"], action.schema, action.table)
+        guessable = columns is not None and set(columns) <= set(info["columns"])
+        calls = real.get(statement["id"], [])
+        if guessable and sum(n for _, _, n in calls) < values.MIN_VALUES:
+            calls = []
         try:
-            if sent:            # real values: any SELECT can be run again, ranges and joins included
-                if runs(copy.as_role(statement["rolname"]), statement["query"], sent[0]):
-                    found.append({**statement, "rows": sent, "spread": sent, "real": True})
-            else:               # guessing values needs to know which column each one belongs to
-                columns = logic.bind_columns(statement["query"], action.schema, action.table)
-                if columns is None or not set(columns) <= set(info["columns"]):
-                    continue
-                rows, spread = guess(copy.as_role(statement["rolname"]), table, columns)
+            conn = copy.as_role(statement["rolname"])
+            if calls and runs(conn, calls[0][0], calls[0][1]):     # any SELECT can be run again as it was sent
+                found.append({**statement, "rows": calls, "spread": calls, "real": True})
+            elif guessable:
+                rows, spread = guess(conn, table, columns)
                 if rows:
-                    found.append({**statement, "rows": rows, "spread": spread, "real": False})
+                    found.append({**statement, "real": False,
+                                  "rows": [(statement["query"], row, 1) for row in rows],
+                                  "spread": [(statement["query"], row, 1) for row in spread]})
         except psycopg.Error:
             continue          # a role that cannot log in or cannot read the table
         if len(found) == 5:
@@ -136,21 +142,18 @@ def replayable(copy: Copy, action: logic.Action, info: dict, statements: list[di
     return found
 
 
-def run_times(copy: Copy, query: dict, rows: list) -> float:
-    """Execution time of one query over the values given, in milliseconds. Read-only."""
+def run_times(copy: Copy, query: dict, calls: list) -> float:
+    """Execution time of one query over the calls given, in milliseconds. Read-only."""
     conn = copy.as_role(query["rolname"])
-    times = [[] for _ in rows]
+    times = [[] for _ in calls]
     with conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
-        conn.execute("PREPARE hybriddb_try AS " + query["query"].rstrip("; \n"))
         for round_number in range(ROUNDS + 1):
-            for number, row in enumerate(rows):
-                call = execute("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE hybriddb_try", row)
-                plan = conn.execute(call).fetchone()["QUERY PLAN"]
+            for number, (statement, row, _) in enumerate(calls):
+                plan = explain(conn, statement, row, analyze=True)["QUERY PLAN"]
                 if round_number:          # the first round only warms the cache
                     times[number].append(plan[0]["Execution Time"])
-        conn.execute("DEALLOCATE hybriddb_try")
-    return logic.per_call(times, query["real"])
+    return logic.per_call(times, query["real"], [n for _, _, n in calls])
 
 
 def write_time(copy: Copy, action: logic.Action, info: dict) -> float | None:
@@ -352,8 +355,7 @@ def main() -> int:
             real = {}
             if not os.environ.get("HYBRIDDB_GUESS"):
                 folder = primary.execute("SHOW data_directory").fetchone()["data_directory"]
-                real = values.read(folder, database, {s["id"]: s["query"] for s in statements},
-                                   traffic["since"], SAMPLES)
+                real = values.read(folder, database, [s["id"] for s in statements], traffic["since"], SAMPLES)
             with clone(size) as sockets:
                 copy = Copy(database, sockets)
                 try:

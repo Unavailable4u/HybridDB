@@ -32,9 +32,9 @@ read the table, as the role that first ran each. With guessed values these must 
 equality filters; with logged values they may also be ranges and joins. It times each with `EXPLAIN ANALYZE`
 before and after the change. It also tries shorter versions of the index.
 
-The values come from one of two places. If the owner has turned it on, PostgreSQL logs a sample of statements with
-their values, and the rehearser replays up to 20 of those logged for the query, taking the average over them. It
-does not save them. Otherwise it guesses, with two samples of up to 20 values from the table, one drawn from rows
+What it runs comes from one of two places. If the owner has turned it on, PostgreSQL logs a sample of statements
+with their values, and the rehearser runs up to 20 of those logged under the query's id, as they were sent, taking
+the average over them. It does not save them, and leaves out any text holding a semicolon. Otherwise it guesses, with two samples of up to 20 values from the table, one drawn from rows
 and one from distinct values, taking the middle timing of each.
 
 A suggestion is verified only if, weighted by call counts:
@@ -80,6 +80,8 @@ read.
 - "Helps" starts at 10% in the evaluation's first table and at 20% in the system, so both are reported.
 - Rehearsal replays single statements, not recorded traffic: no concurrency, order or timing. Without the log,
   even the values are guessed.
+- Write cost is not estimated in rehearsal where copied rows cannot be inserted, such as with a primary key that
+  is not generated.
 - The lab logs every observed statement. A real system samples a small part, and may miss rare values.
 - The planner estimate is given values drawn as the observed traffic draws them.
 - The live check has no statistical test, and other load can change its result.
