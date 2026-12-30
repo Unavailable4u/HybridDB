@@ -25,7 +25,7 @@ get through, and which good ones are stopped by mistake?
 - [ ] Measure write cost in rehearsal for tables whose primary key is not generated (it is skipped today)
 - [x] TPC-H experiment: every searched column as a candidate, each through every check
 - [x] Run TPC-H again after the fix to which queries rehearsal counts
-- [ ] Check the fix to how rehearsal measures, then stop changing the checks
+- [x] Check the fix to how rehearsal measures, then stop changing the checks (frozen at e45311d)
 - [ ] With the checks frozen, run every experiment again (synthetic, grid, TPC-H) for the paper's numbers
 - [ ] A second benchmark, nobody having looked at it first, as the clean test of that fix (Join Order Benchmark)
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed

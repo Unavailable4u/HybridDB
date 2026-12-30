@@ -83,7 +83,12 @@ The candidates are chosen by rule: one single-column index for every column that
 groups or sorts by, unless an index already begins with it. For each, the truth is the queries that search by that
 column, timed together. The live check watches all the queries that read the table. There are no writes.
 
+The rules of the checks were frozen at commit e45311d, after two changes to rehearsal that TPC-H results led to.
+
 ## Limits of this method
+
+- A query measured more than 1.2 times slower rejects an index, even when the query's plan did not use it, so
+  timing noise can reject a good index.
 
 - Nine synthetic cases on one table of 200,000 rows, on one computer. Several were written after seeing
   failures, to test the fixes.

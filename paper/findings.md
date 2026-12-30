@@ -15,7 +15,10 @@ What the data supports today, and how far. Numbers and method: [experiment log](
 - The planner's estimate, the worst check on our own cases, kept no bad index in any run, and only 1 of the 5
   good ones.
 
+- With the second fix, a run of 8 of the candidates verified 2 of the 3 that helped in it and none that did not.
+
 Both fixes to rehearsal were made after seeing these results, so TPC-H is a benchmark the system was developed on.
+The checks are now frozen; the numbers on this page are from earlier versions and will be replaced by one full run.
 
 ## Our own synthetic cases
 

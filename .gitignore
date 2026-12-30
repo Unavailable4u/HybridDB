@@ -1,5 +1,6 @@
 .env
 .tpch/
+*.patch
 __pycache__/
 *.pyc
 results/

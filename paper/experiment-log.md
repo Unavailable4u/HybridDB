@@ -693,7 +693,7 @@ which showed more gain than the application's own traffic got.
 - Conclusion: the diagnosis was right (rehearsal went from 0 to 4 of the 5 good indexes), and it exposed a second
   weakness, in how rehearsal measures.
 
-## 2026-12-31: TPC-H check of rehearsal's measurement (not yet run)
+## 2026-12-31: TPC-H check of rehearsal's measurement
 
 - Commit:
 - **Also made after seeing results.** TPC-H is now a benchmark the system was developed on.
@@ -708,6 +708,33 @@ which showed more gain than the application's own traffic got.
 - Tried in the container after the predictions (PostgreSQL 16): each of the 12 hard and shape cases once, with
   the same rehearsal verdicts as before; and two TPC-H candidates, where customer(c_comment) was rejected as used
   by no query and lineitem(l_shipmode) verified. Not results, though the last two bear on predictions 1 and 3.
+- Commit of the run: e45311d.
+- Runs and results: 8 candidates, 1 run, none failed (`paper/results/tpch-20261231-030405.jsonl`). All three
+  predictions held. 3 candidates helped, 1 did not, 4 were unclear. Rehearsal verified 2 of the 3 that helped and
+  none that did not. It rejected lineitem(l_shipinstruct), where its one counted query gained 19%, under the 20%
+  line. The live check alone kept all 3; for l_shipinstruct it had 49 of the 50 reads it needs, and left the index
+  in place undecided.
+- lineitem(l_partkey) and lineitem(l_receiptdate) were unclear this time, at 0.94 and 0.89 of the time with the
+  index, after helping in the three earlier runs at 0.84 to 0.89. Both sit near the 10% line: the index speeds up
+  one query and leaves or slows others.
+- Noise still decides some cases: lineitem(l_receiptdate) was rejected because one query measured 1.2 times
+  slower, although its plan did not use the index.
+- **The checks are frozen from here, at e45311d.** No rule or threshold is changed for what is seen on TPC-H or
+  our own cases. A later change would be listed here with its reason.
+
+## 2026-12-31: every experiment again with the checks frozen (not yet run)
+
+- Commit:
+- Question: with one version of the checks, what does each catch and miss? These are the paper's numbers.
+- Setup: `make values-on`, then `make experiment`, `make experiment CASE="range_narrow range_wide join"`,
+  `make experiment GRID=1 WATCH=60` and `make tpch`. The machine plugged in and otherwise unused.
+- Predictions (written before the runs):
+  1. In the hard, shape and grid cases, rehearsal and live check together keep no index that does not help.
+  2. In the hard and grid cases, rehearsal alone keeps at most 6 such indexes, as many as in the last full run.
+  3. In the same cases, rehearsal alone misses at most 3 indexes that help.
+  4. On TPC-H, rehearsal verifies lineitem(l_shipmode) and partsupp(ps_supplycost).
+  5. On TPC-H, rehearsal alone keeps at most 1 index that does not help.
+  6. On TPC-H, rehearsal misses at least one index that helps, as its line is 20% and the truth's 10%.
 - Runs and results:
 - Conclusion:
 
