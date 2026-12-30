@@ -128,22 +128,36 @@ def per_call(times: list[list[float]], real: bool, weights: list[int] | None = N
     return statistics.median(t for value in times for t in value)
 
 
-def counted(action: Action, queries: list[str]) -> list[bool]:
-    """Which replayed queries the gain is judged on: those that search by the index's first column. For ANALYZE,
-    or if none is recognised as doing so, all of them."""
+def plan_uses(plan: dict, index: str) -> bool:
+    """Whether a plan from EXPLAIN reads the index anywhere."""
+    return plan.get("Index Name") == index or any(plan_uses(p, index) for p in plan.get("Plans", []))
+
+
+def average(first: list[float], second: list[float]) -> list[float]:
+    """Each query's two timings, taken at different moments, as one."""
+    return [(a + b) / 2 for a, b in zip(first, second)]
+
+
+def counted(action: Action, queries: list[str], used: list[bool] | None = None) -> list[bool]:
+    """Which replayed queries the gain is judged on: those that search by the index's first column or whose plan
+    used the index. For ANALYZE, or if there are none, all of them."""
     if action.kind == "index":
-        marks = [looks_up(q, action.key_names[0]) for q in queries]
+        marks = [looks_up(q, action.key_names[0]) or bool(used and used[i]) for i, q in enumerate(queries)]
         if any(marks):
             return marks
     return [True] * len(queries)
 
 
-def judge(before: list[float], after: list[float], calls: list[int],
-          marks: list[bool] | None = None) -> tuple[str, str, float]:
+def judge(before: list[float], after: list[float], calls: list[int], marks: list[bool] | None = None,
+          used: list[bool] | None = None) -> tuple[str, str, float]:
     """Compare median times per query, weighted by how often each query runs.
 
-    The gain is that of the marked queries, or of all without marks. Every query is checked for getting slower."""
-    chosen = [(b, a, c) for b, a, c, m in zip(before, after, calls, marks or [True] * len(calls)) if m]
+    The gain is that of the marked queries, or of all without marks. "used" says whose plan read the new index:
+    a query that did not cannot have gained from it, whatever its timing says. Every query is checked for getting
+    slower."""
+    marks = marks or [True] * len(calls)
+    gains = after if used is None else [a if u else b for b, a, u in zip(before, after, used)]
+    chosen = [(b, a, c) for b, a, c, m in zip(before, gains, calls, marks) if m]
     total_before = sum(b * c for b, _, c in chosen)
     total_after = sum(a * c for _, a, c in chosen)
     runs = sum(c for _, _, c in chosen)
@@ -151,6 +165,8 @@ def judge(before: list[float], after: list[float], calls: list[int],
     summary = f"{total_before / runs:.3f} ms to {total_after / runs:.3f} ms per call"
     if any(a > b * MAX_SLOWDOWN and a - b > 0.5 for b, a in zip(before, after)):
         return "rejected", f"a query got slower; average {summary}", ratio
+    if used is not None and not any(used):
+        return "rejected", f"no replayed query used the index; {summary}", 1.0
     saved = (total_before - total_after) / runs
     if ratio <= 1 - MIN_GAIN and saved >= MIN_SAVED_MS:
         return "verified", summary, ratio

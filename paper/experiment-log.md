@@ -648,7 +648,7 @@ which showed more gain than the application's own traffic got.
   slower" for 6 candidates, against 11 before.
 - Conclusion: the TPC-H result repeats on this machine.
 
-## 2026-12-30: TPC-H again, rehearsal judging only the queries that search by the column (not yet run)
+## 2026-12-30: TPC-H again, rehearsal judging only the queries that search by the column
 
 - Commit:
 - **This change was made after seeing the run above.** A rerun shows whether it does what the cause says it should.
@@ -666,6 +666,48 @@ which showed more gain than the application's own traffic got.
   4. Rehearsal and live check together keep at most 1 index that does not help.
 - One trial of two candidates in the container, after the predictions, with a 10 s watch: rehearsal verified
   lineitem(l_shipmode) and rejected lineitem(l_shipdate). Not a result, though it bears on prediction 1.
+- Commit of the run: d4d2c21.
+- Runs and results: 42 candidates, 1 run, none failed (`paper/results/tpch-20261230-181042.jsonl`). The same 5
+  candidates helped, 31 did not, 6 were unclear. Line at 10%:
+
+  | Policy | Right | Kept a bad index | Missed a good one | Unclear | Built for nothing |
+  |---|---|---|---|---|---|
+  | Planner's estimate alone | 32 | 0 | 4 | 6 | 0 |
+  | Rehearsal alone | 33 | 2 | 1 | 6 | 2 |
+  | Live check alone | 32 | 3 | 1 | 6 | 31 |
+  | Rehearsal and live check | 33 | 1 | 2 | 6 | 2 |
+
+  At 20%, rehearsal and live check together were right on 39 (1 bad index kept), the planner's estimate on 37,
+  rehearsal alone and the live check alone on 36 (4 bad kept each).
+- Predictions: 1 held. 2 failed: rehearsal verified l_receiptdate, measuring a 26% gain where the truth was 15%.
+  3 failed: it verified 3 indexes that did not help or were unclear: customer(c_acctbal), customer(c_comment) and
+  lineitem(l_discount). 4 held (1: l_discount).
+- **Rehearsal's timing moves by itself.** It verified an index on customer(c_comment) with a 21% gain, although the
+  live check found that no query used that index. Among replayed queries that did not search by the column, 90%
+  took between 0.86 and 1.15 times as long "after" as "before". Averaging over every query had hidden this; with
+  one counted query, noise can pass the 20% line.
+- **The machine was slower for the first 22 candidates**, taking about 2.7 times as long as in the first two runs.
+  The cause is not known. The live check therefore saw too few reads for 4 candidates and left their indexes in
+  place, which counts as keeping them: the 3 bad indexes of the live check alone are these. Its figures in this
+  run cannot be compared with the earlier runs.
+- Conclusion: the diagnosis was right (rehearsal went from 0 to 4 of the 5 good indexes), and it exposed a second
+  weakness, in how rehearsal measures.
+
+## 2026-12-31: TPC-H check of rehearsal's measurement (not yet run)
+
+- Commit:
+- **Also made after seeing results.** TPC-H is now a benchmark the system was developed on.
+- Change: a query whose plan does not use the new index brings no gain, and an index no query uses is rejected.
+  Each index is timed without, with, with, without, and each side is averaged. The 20% line is as it was.
+- Setup: the 5 candidates that helped and the 3 that rehearsal wrongly verified:
+  `make tpch ONLY="..."`, 1 run. The machine left idle and plugged in.
+- Predictions (written before any run of the changed code):
+  1. Rehearsal rejects customer(c_comment), saying no replayed query used the index.
+  2. It rejects customer(c_acctbal) and lineitem(l_discount).
+  3. It still verifies lineitem(l_shipmode) and partsupp(ps_supplycost).
+- Tried in the container after the predictions (PostgreSQL 16): each of the 12 hard and shape cases once, with
+  the same rehearsal verdicts as before; and two TPC-H candidates, where customer(c_comment) was rejected as used
+  by no query and lineitem(l_shipmode) verified. Not results, though the last two bear on predictions 1 and 3.
 - Runs and results:
 - Conclusion:
 

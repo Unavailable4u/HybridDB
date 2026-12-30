@@ -5,11 +5,17 @@ What the data supports today, and how far. Numbers and method: [experiment log](
 
 ## TPC-H, which did not agree
 
-Run twice with the same decisions. 42 candidate indexes chosen by rule, 5 of which helped. Rehearsal verified none
-of them, so the two checks together did worse than the live check alone, which kept 3 good indexes and no bad one
-(after building 34 for nothing). The planner's estimate, the worst check on our own cases, kept no bad index here,
-and only 1 of the 5 good ones. The cause found: rehearsal averaged the gain over queries that could not use the
-index. That is fixed, but the fix was made after seeing these results, and has not been measured yet.
+42 candidate indexes chosen by rule, 5 of which helped.
+
+- As first built, rehearsal verified none of them (two runs, same decisions), so both checks together did worse
+  than the live check alone, which kept 3 good indexes and no bad one, after building 34 for nothing. The cause:
+  rehearsal averaged the gain over queries that could not use the index.
+- With that fixed, rehearsal verified 4 of the 5, and also 3 indexes that did nothing. One of them no query even
+  used: rehearsal's before-and-after timing moves by 15% or more on its own.
+- The planner's estimate, the worst check on our own cases, kept no bad index in any run, and only 1 of the 5
+  good ones.
+
+Both fixes to rehearsal were made after seeing these results, so TPC-H is a benchmark the system was developed on.
 
 ## Our own synthetic cases
 

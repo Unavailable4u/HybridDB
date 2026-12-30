@@ -16,7 +16,7 @@ from hybriddb_agent.model import build_prompt
 from hybriddb_agent.model import parse
 from hybriddb_agent.rules import Advice, check, classify_risk
 from hybriddb_rehearser.values import read as read_values, sent
-from hybriddb_rehearser.logic import counted, looks_up, per_call, reads_table, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
+from hybriddb_rehearser.logic import average, plan_uses, counted, looks_up, per_call, reads_table, bind_columns, combine, drop_redundant, judge, parse as parse_action, since, smaller_versions, weigh_writes
 
 
 def table(**changes):
@@ -130,6 +130,22 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(judge([40.0, 300.0], [20.0, 300.0], [1, 1], [True, False])[0], "verified")
         # It still counts if the index makes it slower.
         self.assertIn("slower", judge([40.0, 10.0], [20.0, 20.0], [1, 1], [True, False])[1])
+
+    def test_a_query_that_did_not_use_the_index_cannot_have_gained_from_it(self):
+        self.assertTrue(plan_uses({"Node Type": "Hash Join", "Plans": [{"Node Type": "Seq Scan"},
+                                   {"Node Type": "Bitmap Index Scan", "Index Name": "new"}]}, "new"))
+        self.assertFalse(plan_uses({"Node Type": "Index Scan", "Index Name": "old"}, "new"))
+        verdict, summary, ratio = judge([178.0], [140.0], [1], [True], [False])
+        self.assertEqual((verdict, ratio), ("rejected", 1.0))
+        self.assertIn("used the index", summary)
+        # Of two searching queries, only the one that used it brings a gain.
+        self.assertEqual(judge([100.0, 100.0], [70.0, 70.0], [1, 1], None, [True, False])[2], 0.85)
+        self.assertEqual(judge([100.0, 100.0], [50.0, 70.0], [1, 1], None, [True, False])[0], "verified")
+        # A query found using the index is counted even if its text does not show it searching by the column.
+        index = parse_action("CREATE INDEX ON public.t (mode)")
+        self.assertEqual(counted(index, ["SELECT max(x) FROM t WHERE mode = $1", "SELECT 1 FROM t"], [False, True]),
+                         [True, True])
+        self.assertEqual(average([10.0, 2.0], [20.0, 4.0]), [15.0, 3.0])
 
     def test_smaller_versions_are_tried(self):
         action = parse_action("CREATE INDEX ON t (a, b) INCLUDE (c)")

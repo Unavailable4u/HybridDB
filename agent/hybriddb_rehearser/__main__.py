@@ -181,6 +181,13 @@ def write_time(copy: Copy, action: logic.Action, info: dict) -> float | None:
     return statistics.median(times)
 
 
+def uses(copy: Copy, query: dict, calls: list, index: str) -> bool:
+    """Whether the plan of any of the calls reads the index."""
+    conn = copy.as_role(query["rolname"])
+    return any(logic.plan_uses(explain(conn, statement, row, analyze=False)["QUERY PLAN"][0]["Plan"], index)
+               for statement, row, _ in calls)
+
+
 def try_action(copy: Copy, action: logic.Action, number: int, statements: list[dict],
                real: dict) -> dict:
     owner_info = table_info(copy.as_role("postgres"), action)
@@ -201,27 +208,38 @@ def try_action(copy: Copy, action: logic.Action, number: int, statements: list[d
     index_name = f"hybriddb_try_{number}"
     admin.execute(action.sql(index_name))
     after = timings()
+    used = {kind: None for kind in kinds}
     if action.kind == "index":
+        used = {kind: [uses(copy, q, q[kind], index_name) for q in queries] for kind in kinds}
+        # With the index, with it again, then without it again: a machine that gets faster or slower meanwhile
+        # then weighs on both sides alike. ANALYZE cannot be taken back, so it is measured once each way.
+        again = timings()
+        after = {kind: logic.average(after[kind], again[kind]) for kind in kinds}
         admin.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(action.schema, index_name)))
+        again = timings()
+        before = {kind: logic.average(before[kind], again[kind]) for kind in kinds}
     calls = [q["calls"] for q in queries]
-    # A query that does not search by the column says nothing about the gain, only whether it got slower.
-    marks = logic.counted(action, [q["query"] for q in queries])
-    judged = [logic.judge(before[k], after[k], calls, marks) for k in kinds]
+    # A query that neither searches by the column nor uses the index only says whether something got slower.
+    texts = [q["query"] for q in queries]
+    marks = {k: logic.counted(action, texts, used[k]) for k in kinds}
+    judged = [logic.judge(before[k], after[k], calls, marks[k], used[k]) for k in kinds]
     kind, verdict, summary, ratio = logic.combine(judged[0], judged[-1])
-    before, after = before[kind], after[kind]
+    before, after, marks, used = before[kind], after[kind], marks[kind], used[kind]
+    used_or_all = used if used is not None else [True] * len(queries)
     with_real = sum(q["real"] for q in queries)
     source = ("real values" if with_real == len(queries) else
               "guessed values" if not with_real else "real and guessed values")
     summary += f"; {source}"
     if not all(marks):
-        summary += f"; gain of {sum(marks)} of {len(marks)} replayed queries, the ones searching this column"
+        summary += f"; gain of {sum(marks)} of {len(marks)} replayed queries, the ones on this column"
     detail = {"values": kind, "source": source,
               "queries": [{"query": q["query"][:300], "calls": q["calls"], "before_ms": b, "after_ms": a,
-                           "counted": m} for q, b, a, m in zip(queries, before, after, marks)]}
+                           "counted": m, "used": u}
+                          for q, b, a, m, u in zip(queries, before, after, marks, used_or_all)]}
     after_ms = sum(a * c for a, c, m in zip(after, calls, marks) if m) / sum(c for c, m in zip(calls, marks) if m)
     return {"verdict": verdict, "summary": summary, "ratio": ratio, "after_ms": after_ms, "detail": detail,
             "replayed": [{"id": q["id"], "calls": q["calls"], "saved_ms": b - a}
-                         for q, b, a, m in zip(queries, before, after, marks) if m]}
+                         for q, b, a, u in zip(queries, before, after, used_or_all) if u]}
 
 
 def recent_traffic(primary, hours: int) -> dict:

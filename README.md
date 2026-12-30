@@ -49,7 +49,7 @@ before and after each suggestion, and deletes the copy.
 
 | Verdict | Meaning |
 |---|---|
-| verified | The queries searching by the indexed column are at least 20% and 0.1 ms per call faster, no query clearly slower, and worth its write cost |
+| verified | Queries use the index, those on its column get at least 20% and 0.1 ms per call faster, none gets clearly slower, and it is worth its write cost |
 | rejected | No clear gain, a query got slower, or writes cost more than reads save |
 | redundant | Another verified index does the same job |
 | not_tested | Not an allowed action, or no query could be replayed |
