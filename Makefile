@@ -95,7 +95,7 @@ tpch-data:
 # ONLY="orders.o_orderdate" tries the named ones; WATCH= sets how long the applier watches (120).
 tpch:
 	@test -f .tpch/scale || { echo 'run "make tpch-data" first'; exit 1; }
-	docker compose exec -T -u postgres db rm -rf /tmp/tpch
+	docker compose exec -T -u root db rm -rf /tmp/tpch
 	docker compose cp .tpch db:/tmp/tpch
 	@mkdir -p paper/results
 	@out=paper/results/tpch-$$(date +%Y%m%d-%H%M%S).jsonl; \

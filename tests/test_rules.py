@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
-from hybriddb_lab.tpch import candidate_columns, searching
+from hybriddb_lab.candidates import candidate_columns, searching
 from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
