@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.candidates import candidate_columns, searching
+from hybriddb_lab.jobplan import (done_records, make_plan, table_rows, used_columns, watch_seconds)
 from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
@@ -432,6 +433,57 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(Mix(reads=20, writes=1).cycle().count("write"), 1)
         self.assertEqual(len({c.name for c in CASES + GRID}), len(CASES) + len(GRID))
         self.assertEqual(len(GRID), 12)
+
+
+class JoinOrderPlanTests(unittest.TestCase):
+    QUERY = ("SELECT MIN(mc.note) FROM company_type AS ct, movie_companies AS mc, title AS t "
+             "WHERE ct.kind = 'a.b from where' AND mc.note NOT LIKE '%(it''s x.y)%' "
+             "AND t.id = mc.movie_id AND ct.id = mc.company_type_id;")
+
+    def test_columns_are_found_through_their_aliases(self):
+        self.assertEqual(used_columns(self.QUERY), {("company_type", "kind"), ("company_type", "id"),
+                                                    ("movie_companies", "note"), ("title", "id"),
+                                                    ("movie_companies", "movie_id"),
+                                                    ("movie_companies", "company_type_id")})
+        with self.assertRaises(ValueError):
+            used_columns("SELECT 1 FROM title t WHERE t.id = 1")
+
+    def test_the_plan_leaves_out_keys_small_tables_and_slow_queries(self):
+        queries = {"1a": self.QUERY, "1b": self.QUERY, "2a": self.QUERY}
+        rows = {"company_type": 4, "movie_companies": 2_609_129, "title": 2_528_312}
+        plan = make_plan(queries, {"1a": 200.0, "1b": 100.0, "2a": None}, rows)
+        self.assertEqual(plan["workload"], ["1a"])
+        self.assertEqual(sorted((c["table"], c["column"]) for c in plan["candidates"]),
+                         [("movie_companies", "company_type_id"), ("movie_companies", "movie_id"),
+                          ("movie_companies", "note")])
+
+    def test_slow_traffic_is_watched_longer_within_limits(self):
+        self.assertEqual(watch_seconds(["1a"], 1, {"1a": 10.0}), 120)
+        self.assertEqual(watch_seconds(["1a"], 1, {"1a": 3950.0}), 300)
+        self.assertEqual(watch_seconds(["1a"], 1, {"1a": 60_000.0}), 600)
+
+    def test_the_kept_plan_follows_its_own_rules(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, "failure_lab", "hybriddb_lab", "job_plan.json"), encoding="utf-8") as handle:
+            plan = json.load(handle)
+        with open(os.path.join(root, "paper", "results", plan["probe"]), encoding="utf-8") as handle:
+            probe = {r["query"]: r["ms"] for r in map(json.loads, handle)}
+        candidates = plan["candidates"]
+        self.assertEqual(len({(c["table"], c["column"]) for c in candidates}), len(candidates))
+        self.assertEqual((len(plan["workload"]), len(candidates)), (31, 41))
+        for c in candidates:
+            self.assertGreaterEqual(table_rows()[c["table"]], 10_000)
+            self.assertTrue(set(c["queries"]) <= set(c["traffic"]) <= set(plan["workload"]), c)
+            self.assertEqual(c["watch_s"], watch_seconds(c["traffic"], c["counted_by_checks"], probe), c)
+
+    def test_only_finished_candidates_are_skipped_on_starting_again(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
+            handle.write('{"case": "a(x)", "truth": {}}\n{"case": "b(y)", "error": "x"}\n{"case": "c(z)", "tru')
+        try:
+            self.assertEqual([r["case"] for r in done_records(handle.name)], ["a(x)"])
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(done_records(None), [])
 
 
 if __name__ == "__main__":

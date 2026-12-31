@@ -28,8 +28,8 @@ get through, and which good ones are stopped by mistake?
 - [x] Check the fix to how rehearsal measures, then stop changing the checks (frozen at e45311d)
 - [x] With the checks frozen, run every experiment again (synthetic, grid, TPC-H) for the paper's numbers
 - [ ] Run TPC-H twice more with the frozen checks, to see how much one run can be trusted
-- [ ] Join Order Benchmark, the clean test of the frozen checks: size it on the laptop, fix the queries and
-      candidates in advance, then run
+- [x] Join Order Benchmark: size it on the laptop, fix the queries, candidates and predictions in advance
+- [ ] Run it (`make job`), the clean test of the frozen checks
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
 - [ ] Baseline: an existing index tool

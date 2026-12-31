@@ -758,6 +758,44 @@ which showed more gain than the application's own traffic got.
   run. `make job-data && make job-probe`.
 - Seen already: one run in the container (PostgreSQL 16, 2 cores, 8 GB): 7.4 GB database, 411 s for one pass,
   median query 2.1 s, one query (29c) 96 s. No index and no check was tried on it, here or anywhere.
+- Runs and results ([records](results/job-probe-20261231-192259.jsonl)): laptop, PostgreSQL 18, 16 cores, 9.2 GB
+  memory. 7.4 GB database. Of 113 queries one (28a) ran longer than 120 s; one pass over the rest 304 s; median
+  1.7 s; nine in ten under 3.8 s; slowest 30b 46 s, 29c 29 s, 26c 20 s.
+- Conclusion: all 113 queries for every candidate would take weeks. The experiment uses the first query of each
+  family, and leaves out the two of those that take more than 10 s.
+
+## 2027-01-01: Join Order Benchmark with the frozen checks (written before the run)
+
+- Commit: the one saved in each record
+- Question: on a benchmark that had no part in designing the checks, and whose values are skewed and columns
+  correlated, how often is each way of deciding wrong?
+- Fixed in advance ([plan](../failure_lab/hybriddb_lab/job_plan.json), made by `jobplan.py` from the query texts,
+  the probe's times and the row counts):
+  - Checks: unchanged since e45311d.
+  - Data: primary keys only.
+  - Workload: 31 queries (the first of each family; 23a and 28a are over 10 s).
+  - Candidates: 41, every column the workload filters or joins by, except primary keys and columns of tables
+    under 10,000 rows. The order is shuffled, so a run stopped early is a random sample of them.
+  - Truth: the queries that use the column (alias worked out), 7 paired rounds, sent with 50 ms gaps.
+    "Helps" means the whole 95% interval is at least 10% faster.
+  - Traffic: every workload query that reads the table, cycled.
+  - Live check: watches long enough for 1.5 times its 50 matching reads, at least 120 s and at most 600 s,
+    worked out from the probe's times.
+  - A statement is stopped after 60 s, as the rehearsal already does. In the truth it counts as 60 s.
+  - The traffic's queries are run once after the rehearsal, because copying 7.4 GB pushes the database out of
+    memory and the watching would otherwise start cold.
+- Differences from the TPC-H runs: 7 rounds instead of 11, no back-to-back timing, the two items just above,
+  and a watch time per candidate instead of 120 s.
+- Known limit, left in on purpose: the checks match a column by its name, not its table. For 12 candidates they
+  count queries that do not use that column (`movie_info.note`: 1 query uses it, the checks count 12).
+- The program was tried only on made-up rows in the benchmark's tables, after the predictions were written.
+- Predictions (written before any check was run on this benchmark, here or anywhere):
+  1. At most 15 of the 41 candidates help.
+  2. At least one candidate hurts.
+  3. The planner's estimate keeps more useless or harmful indexes than rehearse and watch does.
+  4. Rehearse and watch keeps a useless or harmful index for at most 3 candidates.
+  5. Rehearse and watch misses at least one index that helps.
+  6. The live check alone is still "watching", or could not build, for at least 2 candidates.
 - Runs and results:
 - Conclusion:
 

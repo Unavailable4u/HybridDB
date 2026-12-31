@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch job-data job-probe probe test reset
+.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch job-data job-probe job job-stop probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -121,6 +121,23 @@ job-probe: up
 	@out=paper/results/job-probe-$$(date +%Y%m%d-%H%M%S).jsonl; \
 	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.job > $$out; \
 	status=$$?; docker compose exec -T -u root db rm -rf /tmp/job; echo "Records saved in $$out"; exit $$status
+
+# The checks on the Join Order Benchmark, one candidate index at a time. About a day in all. `make job-stop` stops
+# it and `make job` goes on where it was: finished candidates stay in the record file. Needs `make values-on`.
+JOB_RECORDS = paper/results/job-frozen.jsonl
+job: up
+	@test -f .job/complete || { echo 'run "make job-data" first'; exit 1; }
+	docker compose exec -T -u root db rm -rf /tmp/job /tmp/job-done.jsonl
+	docker compose cp .job db:/tmp/job
+	@mkdir -p paper/results && touch $(JOB_RECORDS)
+	docker compose cp $(JOB_RECORDS) db:/tmp/job-done.jsonl
+	@docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.jobrun \
+	    --done /tmp/job-done.jsonl $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) >> $(JOB_RECORDS); \
+	status=$$?; echo "Records saved in $(JOB_RECORDS)"; exit $$status
+
+# Stops a running `make job`. The database starts again at once.
+job-stop:
+	docker compose restart db
 
 demo:
 	$(PSQL) -q -o /dev/null < demo/01_missing_index.sql
