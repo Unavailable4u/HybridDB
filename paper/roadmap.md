@@ -26,8 +26,10 @@ get through, and which good ones are stopped by mistake?
 - [x] TPC-H experiment: every searched column as a candidate, each through every check
 - [x] Run TPC-H again after the fix to which queries rehearsal counts
 - [x] Check the fix to how rehearsal measures, then stop changing the checks (frozen at e45311d)
-- [ ] With the checks frozen, run every experiment again (synthetic, grid, TPC-H) for the paper's numbers
-- [ ] A second benchmark, nobody having looked at it first, as the clean test of that fix (Join Order Benchmark)
+- [x] With the checks frozen, run every experiment again (synthetic, grid, TPC-H) for the paper's numbers
+- [ ] Run TPC-H twice more with the frozen checks, to see how much one run can be trusted
+- [ ] Join Order Benchmark, the clean test of the frozen checks: size it on the laptop, fix the queries and
+      candidates in advance, then run
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
 - [ ] Baseline: an existing index tool

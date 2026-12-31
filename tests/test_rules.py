@@ -425,6 +425,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(counts[("rehearsal", "writes cost more")]["wrongly"], 1)
         self.assertEqual(counts[("live check", "too little gain")]["wrongly"], 1)
         self.assertEqual(rule("not used once in 21 s"), "unused while written")
+        self.assertEqual(rule("no replayed query used the index; 79 ms to 79 ms per call"), "index not used")
 
     def test_traffic_is_mixed_evenly(self):
         self.assertEqual(Mix(reads=2, writes=2).cycle(), ["read", "write", "read", "write"])

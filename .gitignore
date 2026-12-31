@@ -1,5 +1,6 @@
 .env
 .tpch/
+.job/
 *.patch
 __pycache__/
 *.pyc

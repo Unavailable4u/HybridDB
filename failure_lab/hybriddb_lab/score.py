@@ -83,6 +83,7 @@ RULES = (  # how a recorded reason begins, and the rule that wrote it
     ("a query got slower", "a query got slower"),
     ("costs more on writes", "writes cost more"),
     ("queries ran but did not use", "index not used"),
+    ("no replayed query used the index", "index not used"),
     ("not used once", "unused while written"),
 )
 

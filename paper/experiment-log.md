@@ -722,7 +722,7 @@ which showed more gain than the application's own traffic got.
 - **The checks are frozen from here, at e45311d.** No rule or threshold is changed for what is seen on TPC-H or
   our own cases. A later change would be listed here with its reason.
 
-## 2026-12-31: every experiment again with the checks frozen (not yet run)
+## 2026-12-31: every experiment again with the checks frozen
 
 - Commit:
 - Question: with one version of the checks, what does each catch and miss? These are the paper's numbers.
@@ -735,6 +735,29 @@ which showed more gain than the application's own traffic got.
   4. On TPC-H, rehearsal verifies lineitem(l_shipmode) and partsupp(ps_supplycost).
   5. On TPC-H, rehearsal alone keeps at most 1 index that does not help.
   6. On TPC-H, rehearsal misses at least one index that helps, as its line is 20% and the truth's 10%.
+- Commit of the run: 6acfa26 (the checks as frozen).
+- Runs and results: 114 case runs, none failed, PostgreSQL 18.7. Own cases: 72 (24 cases, 3 runs;
+  `paper/results/20261231-040928.jsonl`, `20261231-051231.jsonl`, `20261231-052733.jsonl`). TPC-H: 42
+  candidates, 1 run (`tpch-20261231-072442.jsonl`). All rehearsals used real values. The tables are in
+  [findings](findings.md).
+- Predictions: all six held; 2 (6 useless indexes) and 3 (3 missed) exactly at their limits.
+- Rehearsal and live check together kept no useless or harmful index in either set, and missed 6 of our own
+  cases and 2 on TPC-H. At the 20% line they kept none on our cases and 1 on TPC-H.
+- The live check alone kept 1 useless index on TPC-H with enough traffic to judge: customer(c_nationkey), where
+  it measured 69 ms before and 53 ms after, and the paired truth was 1.00. It compares two different 120 s
+  windows, so a change in the machine's speed can look like a gain. Rehearsal had rejected it.
+- The printed rule tables of these runs call rehearsal's "no replayed query used the index" by the name "other".
+  The report now names it; no record or decision changes.
+- Conclusion: these are the numbers to report for this version of the checks.
+
+## 2026-12-31: what the Join Order Benchmark costs to run (sizing, no check tried)
+
+- Commit:
+- Question: how large is it, how long do its queries take, and so how much of it can an experiment use?
+- Setup: the May 2013 IMDb tables (row counts checked), primary keys only, 113 queries, each timed on its second
+  run. `make job-data && make job-probe`.
+- Seen already: one run in the container (PostgreSQL 16, 2 cores, 8 GB): 7.4 GB database, 411 s for one pass,
+  median query 2.1 s, one query (29c) 96 s. No index and no check was tried on it, here or anywhere.
 - Runs and results:
 - Conclusion:
 

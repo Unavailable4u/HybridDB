@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch probe test reset
+.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch job-data job-probe probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -105,6 +105,22 @@ tpch: up
 	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.tpch \
 	    $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) --runs $(if $(filter command line,$(origin RUNS)),$(RUNS),1) > $$out; \
 	status=$$?; echo "Records saved in $$out"; exit $$status
+
+# Join Order Benchmark: about 2 GB to download into .job/. Needs about 30 GB free in all.
+job-data:
+	@mkdir -p .job
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/.job:/data" \
+	    -v "$(CURDIR)/failure_lab/job_fetch.py:/fetch.py:ro" python:3.13-slim python -u /fetch.py /data
+
+# Loads it and times its 113 queries once each, to size the experiment. Tries no index.
+job-probe: up
+	@test -f .job/complete || { echo 'run "make job-data" first'; exit 1; }
+	docker compose exec -T -u root db rm -rf /tmp/job
+	docker compose cp .job db:/tmp/job
+	@mkdir -p paper/results
+	@out=paper/results/job-probe-$$(date +%Y%m%d-%H%M%S).jsonl; \
+	docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.job > $$out; \
+	status=$$?; docker compose exec -T -u root db rm -rf /tmp/job; echo "Records saved in $$out"; exit $$status
 
 demo:
 	$(PSQL) -q -o /dev/null < demo/01_missing_index.sql

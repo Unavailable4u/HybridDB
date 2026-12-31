@@ -130,6 +130,7 @@ make experiment GRID=1 WATCH=60      # rows matched crossed with rows written, 1
 make experiment GAPS=1               # what an index is worth at gaps of 0 to 200 ms between queries
 make experiment GUESS=1              # rehearsal guesses its values instead of replaying real ones
 make tpch-data && make tpch          # TPC-H: every column its queries search by, tried as an index; hours
+make job-data && make job-probe      # Join Order Benchmark: load it and time its queries (no index is tried yet)
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same
