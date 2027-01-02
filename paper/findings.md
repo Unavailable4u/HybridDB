@@ -62,6 +62,12 @@ What stands without the truth's labels is that the checks often had no answer on
 - the live check was still waiting for enough reads for 8;
 - and it left a 7.8 times slower index in place, because the slowdown itself cut the reads it was waiting for.
 
+## ANALYZE alone, on the Join Order Benchmark
+
+With no index and no change to the data, 4 of 31 queries differed 3 times or more between 10 runs of `ANALYZE`
+(30a: 2 s to over 120 s), while the planner's cost for them moved by under 0.3%. A run with the statistics held
+still is set up (`make job-steady`).
+
 ## What we learned about measuring
 
 - With guessed values, an earlier version of rehearsal kept 20 useless indexes on our cases; with the values the

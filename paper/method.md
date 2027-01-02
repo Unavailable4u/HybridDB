@@ -91,6 +91,9 @@ rows (41). The truth is the queries that use the column, 7 paired rounds, with a
 candidates, their order and watch times were fixed in [job_plan.json](../failure_lab/hybriddb_lab/job_plan.json)
 before any check ran on the benchmark.
 
+A second run holds the planner's statistics still: one `ANALYZE` after loading, autovacuum off, no `ANALYZE` in
+the truth, and one database for all candidates. Its results are for that one draw of statistics.
+
 ## Limits of this method
 
 - A query measured more than 1.2 times slower rejects an index, even when the query's plan did not use it, so

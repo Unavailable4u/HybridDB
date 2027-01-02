@@ -111,6 +111,18 @@ def spreads(records: list[dict]) -> list[dict]:
     return sorted(result, key=lambda s: -s["times"])
 
 
+def plans_that_changed(records: list[dict]) -> list[str]:
+    """The queries whose plan without an added index was not the same for every candidate, or within one
+    candidate's timings."""
+    seen = {}
+    for r in records:
+        for query, plan in r["baseline"].items():
+            seen.setdefault(query, set()).add(plan)
+        for query, (without, _) in r["truth"]["plans"].items():
+            seen.setdefault(query, set()).update(without)
+    return sorted(query for query, plans in seen.items() if len(plans) > 1)
+
+
 def table_rows() -> dict[str, int]:
     """The row counts `make job-data` checks, read from that program without running it."""
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "job_fetch.py")

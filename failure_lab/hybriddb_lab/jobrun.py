@@ -3,7 +3,10 @@ which was written before any check had run on this benchmark (see jobplan.py).
 
 Each candidate goes through the same checks as the hard cases and TPC-H: the planner's estimate, the real
 rehearser, the real applier, and the applier without a rehearsal. It takes many hours, can be stopped, and on
-starting again skips what is already recorded. Records go to stdout, one JSON object a line."""
+starting again skips what is already recorded. Records go to stdout, one JSON object a line.
+
+With --steady (`make job-steady`) the planner's statistics are taken once and then held: nothing runs ANALYZE
+again, and the database is kept between sessions so that every candidate sees the same statistics."""
 import argparse
 import itertools
 import json
@@ -21,24 +24,47 @@ from hybriddb_agent.rules import Advice
 from hybriddb_rehearser import logic, values
 
 from . import job, score
-from .jobplan import done_records
+from .jobplan import done_records, plan_shape, plans_that_changed
 from .__main__ import PAUSE_S, ROLE, Traffic, add_advice, connect, pretend_rehearsal, program, say
 from .tpch import reset
 
 DATABASE = job.DATABASE
+HELD = False                                    # set by --steady, with a database and a role of its own
+STEADY_DATABASE, STEADY_ROLE = "hybriddb_job_steady", "lab_app_steady"
+STEADY_MARK = job.MARK + ", statistics held"    # put on it once it is ready to be used again
 PLAN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_plan.json")
 GIVE_UP_S = 60          # a statement is stopped after this long, as the rehearser stops one in the copy
 ROUNDS = 7              # paired rounds for the truth; one more goes first to warm the cache
 
 
+def hold_statistics(conn) -> None:
+    """One ANALYZE, and nothing after it may move what the planner knows. Building an index sets a table's row
+    count to the exact figure, so that is done to every table now rather than to some of them later."""
+    tables = [r["tablename"] for r in conn.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename").fetchall()]
+    for table in tables:
+        conn.execute(sql.SQL("ALTER TABLE public.{} SET (autovacuum_enabled = false, toast.autovacuum_enabled = "
+                             "false)").format(sql.Identifier(table)))
+    conn.execute("ANALYZE")
+    for table in tables:
+        conn.execute(sql.SQL("CREATE INDEX lab_settle ON public.{} (id)").format(sql.Identifier(table)))
+        conn.execute("DROP INDEX public.lab_settle")
+
+
 def prepare(admin, folder: str) -> None:
-    job.build(admin, folder)
+    job.build(admin, folder, DATABASE)
     role = sql.Identifier(ROLE)
     if not admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,)).fetchone():
         admin.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))
     with connect(DATABASE) as conn:
         conn.execute("CREATE EXTENSION hybriddb CASCADE")
         conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}").format(role))
+        if HELD:
+            say("taking the statistics that will be held...")
+            hold_statistics(conn)
+    if HELD:
+        admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(DATABASE),
+                                                                     sql.Literal(STEADY_MARK)))
 
 
 def limit(conn, seconds: int = GIVE_UP_S) -> None:
@@ -114,6 +140,10 @@ def watched_apply(queries: list[str], advice_id: int, watch_s: int) -> tuple[dic
     return change, traffic.cancelled
 
 
+def shape(conn, query: str) -> str:
+    return plan_shape(conn.execute("EXPLAIN (FORMAT JSON) " + query).fetchone()["QUERY PLAN"][0]["Plan"])
+
+
 def planner_estimate(action: logic.Action, batch: list[str]) -> float:
     with connect(DATABASE) as conn:
         def cost() -> float:
@@ -133,17 +163,20 @@ def truth(conn, table: str, action: logic.Action, batch: dict[str, str]) -> dict
     paced = {False: [], True: []}
     each = {False: {n: [] for n in batch}, True: {n: [] for n in batch}}
     given_up = {False: set(), True: set()}
+    plans = {False: {n: set() for n in batch}, True: {n: set() for n in batch}}
     conn.execute("CHECKPOINT")      # so writing out what was just built does not fall inside some timings only
     for round_number in range(ROUNDS + 1):
         for indexed in ((False, True) if round_number % 2 else (True, False)):
             limit(conn, 0)
             if indexed:
                 conn.execute(action.sql("lab_truth"))
-            conn.execute(f"VACUUM ANALYZE {table}")
+            if not HELD:
+                conn.execute(f"VACUUM ANALYZE {table}")
             limit(conn)
             total = 0.0
             for name, query in batch.items():
                 ms = GIVE_UP_S * 1000.0
+                plans[indexed][name].add(shape(conn, query))
                 if name not in given_up[indexed]:
                     time.sleep(PAUSE_S)
                     started = time.perf_counter()
@@ -164,7 +197,8 @@ def truth(conn, table: str, action: logic.Action, batch: dict[str, str]) -> dict
             "statements": len(batch), "rounds": ROUNDS,
             **score.compare(paced[False], paced[True]),
             "queries": {n: [round(statistics.median(each[side][n]), 2) for side in (False, True)] for n in batch},
-            "given_up_without": sorted(given_up[False]), "given_up_with": sorted(given_up[True])}
+            "given_up_without": sorted(given_up[False]), "given_up_with": sorted(given_up[True]),
+            "plans": {n: [sorted(plans[side][n]) for side in (False, True)] for n in batch}}
 
 
 def one_candidate(entry: dict, queries: dict[str, str], watch_s: int) -> dict:
@@ -175,8 +209,9 @@ def one_candidate(entry: dict, queries: dict[str, str], watch_s: int) -> dict:
     advice = canonical(Advice("index", f"public.{table}({column})", f"Index on {column}", "a column queries use",
                               f"CREATE INDEX ON public.{table} ({column})"))
     action = logic.parse(advice.suggested_sql)
-    record = {"study": "job", "case": f"{table}({column})", "run": 1, "queries": entry["queries"],
-              "traffic": entry["traffic"], "counted_by_checks": entry["counted_by_checks"], "watch_s": watch_s,
+    record = {"study": "job-steady" if HELD else "job", "case": f"{table}({column})", "run": 1,
+              "queries": entry["queries"], "traffic": entry["traffic"],
+              "counted_by_checks": entry["counted_by_checks"], "watch_s": watch_s,
               "candidate": advice.suggested_sql, "live": None,
               "estimate": round(planner_estimate(action, list(batch.values())), 4)}
 
@@ -199,18 +234,23 @@ def one_candidate(entry: dict, queries: dict[str, str], watch_s: int) -> dict:
 
     with connect(DATABASE) as conn:
         reset(conn)
+        record["baseline"] = {n: shape(conn, q) for n, q in queries.items()}     # primary keys only
         record["truth"] = truth(conn, f"public.{table}", action, batch)
     record["decisions"] = score.decisions(record["verdict"], record["live"], record["alone"], record["estimate"])
     return record
 
 
 def main() -> int:
+    global DATABASE, ROLE, HELD
     parser = argparse.ArgumentParser(prog="hybriddb_lab.jobrun")
     parser.add_argument("--data", default="/tmp/job", help="the folder made by `make job-data`")
     parser.add_argument("--done", help="the records of earlier runs; their candidates are not run again")
     parser.add_argument("--only", action="append", help="a candidate as table.column; repeat for more")
     parser.add_argument("--watch", type=int, help="override the plan's watch times, for trying the program only")
+    parser.add_argument("--steady", action="store_true", help="hold the planner's statistics still")
     options = parser.parse_args()
+    if options.steady:
+        DATABASE, ROLE, HELD = STEADY_DATABASE, STEADY_ROLE, True
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
     try:
@@ -237,10 +277,17 @@ def main() -> int:
             say("An experiment is already running. `make job-stop` stops a job left running.")
             return 1
         server = admin.execute("SHOW server_version").fetchone()["server_version"]
+        ready = HELD and job.note_on(admin, DATABASE) == STEADY_MARK
+        if HELD and records and not ready:
+            say(f"{len(records)} candidates are recorded, but the database they were measured on is gone, and a new "
+                "one would not have the same statistics. Move the record file aside to start again.")
+            return 2
         if waiting:
             try:
-                say(f"code {os.environ.get('HYBRIDDB_CODE') or 'unknown'}; loading the Join Order Benchmark...")
-                prepare(admin, options.data)
+                say(f"code {os.environ.get('HYBRIDDB_CODE') or 'unknown'}; "
+                    + ("using the database kept from before" if ready else "loading the Join Order Benchmark..."))
+                if not ready:
+                    prepare(admin, options.data)
                 started = time.monotonic()
                 for position, entry in waiting:
                     watch_s = options.watch or entry["watch_s"]
@@ -249,16 +296,17 @@ def main() -> int:
                     try:
                         record = one_candidate(entry, queries, watch_s)
                     except (psycopg.Error, RuntimeError, OSError) as error:
-                        record = {"study": "job", "case": f"{entry['table']}({entry['column']})", "run": 1,
-                                  "error": str(error)[:800]}
+                        record = {"study": "job-steady" if HELD else "job",
+                                  "case": f"{entry['table']}({entry['column']})", "run": 1, "error": str(error)[:800]}
                         failed += 1
                         say(f"    failed: {error}")
                     record.update(position=position, server=server, code=os.environ.get("HYBRIDDB_CODE", ""))
                     records.append(record)
                     print(json.dumps(record), flush=True)
             finally:
-                job.drop_database(admin)
-                admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(ROLE)))
+                if not HELD:
+                    job.drop_database(admin)
+                    admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(ROLE)))
     finished = [r for r in records if "truth" in r]
     say("\n" + score.summarize(finished))
     say(f"\n{len(finished)} of {total} candidates done.")
@@ -267,6 +315,11 @@ def main() -> int:
         hurt = sum(r["truth"]["label"] == "hurts" for r in finished)
         say(f"{helped} helped, {hurt} hurt. Median share of the time with the index: "
             f"{statistics.median(r['truth']['ratio'] for r in finished):.2f}")
+    if HELD and finished:
+        moved = plans_that_changed(finished)
+        say("Statistics held: " + (f"NO, these queries changed plan without an added index: {', '.join(moved)}"
+                                   if moved else "every query kept its plan without an added index."))
+        say("The database is kept for the next session; `make job-steady-drop` removes it when you are done.")
     if failed:
         say(f"{failed} candidate(s) failed; `make job` again retries them.")
     return 1 if failed else 0

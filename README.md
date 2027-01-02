@@ -133,6 +133,7 @@ make tpch-data && make tpch          # TPC-H: every column its queries search by
 make job-data && make job-probe      # Join Order Benchmark: load it and time its queries
 make job                             # the checks on it, candidate by candidate; about a day; `make job-stop`, then again
 make job-analyze                     # how far its query times move when only ANALYZE is run again
+make job-steady                      # `make job` again with the statistics held still; stop and continue the same way
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

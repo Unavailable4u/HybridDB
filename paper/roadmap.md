@@ -30,8 +30,8 @@ get through, and which good ones are stopped by mistake?
 - [x] Run TPC-H twice more with the frozen checks, to see how much one run can be trusted
 - [x] Join Order Benchmark: size it on the laptop, fix the queries, candidates and predictions in advance
 - [x] Run it (`make job`), the clean test of the frozen checks (done; the truth was disturbed by `ANALYZE`)
-- [ ] Measure how far query times move when only `ANALYZE` is run (`make job-analyze`)
-- [ ] Decide: run the Join Order Benchmark again with the statistics held still, reported beside the first run
+- [x] Measure how far query times move when only `ANALYZE` is run (`make job-analyze`)
+- [ ] Join Order Benchmark again with the statistics held still (`make job-steady`), reported beside the first run
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
 - [ ] After paper 1's runs, in a new and declared version of the checks: the 60 s rehearsal limit, the 10 s lock

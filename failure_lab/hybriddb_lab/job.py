@@ -32,23 +32,29 @@ def read(folder: str, name: str) -> str:
         return handle.read().strip().rstrip("; \n")
 
 
-def drop_database(admin) -> None:
+def note_on(admin, database: str) -> str | None:
+    """The comment on a database, "" if it has none, None if there is no such database."""
     row = admin.execute("SELECT shobj_description(oid, 'pg_database') AS note FROM pg_database WHERE datname = %s",
-                        (DATABASE,)).fetchone()
-    if row is None:
+                        (database,)).fetchone()
+    return None if row is None else row["note"] or ""
+
+
+def drop_database(admin, database: str = DATABASE) -> None:
+    note = note_on(admin, database)
+    if note is None:
         return
-    if row["note"] != MARK:
-        raise RuntimeError(f"a database called {DATABASE} exists and was not made by this program")
-    admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(DATABASE)))
+    if not note.startswith(MARK):
+        raise RuntimeError(f"a database called {database} exists and was not made by this program")
+    admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
 
 
-def build(admin, folder: str) -> None:
-    drop_database(admin)
-    name = sql.Identifier(DATABASE)
+def build(admin, folder: str, database: str = DATABASE) -> None:
+    drop_database(admin, database)
+    name = sql.Identifier(database)
     admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
     admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(name, sql.Literal(MARK)))
     admin.execute(sql.SQL("ALTER DATABASE {} SET log_min_duration_sample = -1").format(name))
-    with connect(DATABASE) as conn:
+    with connect(database) as conn:
         conn.execute(read(folder, "schema.sql"))
         tables = [r["tablename"] for r in conn.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename").fetchall()]

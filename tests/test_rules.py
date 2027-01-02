@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.candidates import candidate_columns, searching
-from hybriddb_lab.jobplan import (done_records, plan_shape, spreads, make_plan, table_rows, used_columns, watch_seconds)
+from hybriddb_lab.jobplan import (done_records, plan_shape, plans_that_changed, spreads, make_plan, table_rows, used_columns, watch_seconds)
 from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
@@ -489,6 +489,13 @@ class JoinOrderPlanTests(unittest.TestCase):
         self.assertEqual([s["query"] for s in found], ["1a", "2a"])
         self.assertEqual((found[0]["plans"], found[0]["times"]), (2, 60.0))
         self.assertAlmostEqual(found[0]["cost_spread"], 0.01)
+
+    def test_a_plan_that_moved_without_an_index_is_named(self):
+        def record(baseline, without, with_index):
+            return {"baseline": {"1a": baseline, "2a": "x"}, "truth": {"plans": {"1a": [without, with_index]}}}
+        self.assertEqual(plans_that_changed([record("p", ["p"], ["i"]), record("p", ["p"], ["j"])]), [])
+        self.assertEqual(plans_that_changed([record("p", ["p"], ["i"]), record("q", ["q"], ["i"])]), ["1a"])
+        self.assertEqual(plans_that_changed([record("p", ["p", "q"], ["i"])]), ["1a"])
 
     def test_only_finished_candidates_are_skipped_on_starting_again(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:

@@ -1,7 +1,7 @@
 PSQL = docker compose exec -T -u postgres db psql -d hybriddb -v ON_ERROR_STOP=1
 APPLIER = docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb python3 -u -m hybriddb_applier
 
-.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch job-data job-probe job job-stop job-analyze probe test reset
+.PHONY: setup up down logs psql status observe advice rehearse values-on values-off apply check undo changes traffic demo demo-writes experiment tpch-data tpch job-data job-probe job job-steady job-steady-drop job-stop job-analyze probe test reset
 
 setup:
 	@test -f .env || { sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env; chmod 600 .env; }
@@ -132,8 +132,18 @@ job: up
 	@mkdir -p paper/results && touch $(JOB_RECORDS)
 	docker compose cp $(JOB_RECORDS) db:/tmp/job-done.jsonl
 	@docker compose exec -T -u postgres db env PYTHONPATH=/opt/hybriddb HYBRIDDB_CODE=$(CODE) python3 -u -m hybriddb_lab.jobrun \
-	    --done /tmp/job-done.jsonl $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) >> $(JOB_RECORDS); \
+	    --done /tmp/job-done.jsonl $(JOB_FLAGS) $(foreach c,$(ONLY),--only $(c)) $(if $(WATCH),--watch $(WATCH)) >> $(JOB_RECORDS); \
 	status=$$?; echo "Records saved in $(JOB_RECORDS)"; exit $$status
+
+# The same run with the planner's statistics taken once and held. Its database is kept between sessions.
+job-steady: JOB_RECORDS = paper/results/job-steady.jsonl
+job-steady: JOB_FLAGS = --steady
+job-steady: job
+
+# Removes that database when the run is over.
+job-steady-drop:
+	docker compose exec -T -u postgres db dropdb --if-exists --force hybriddb_job_steady
+	docker compose exec -T -u postgres db dropuser --if-exists lab_app_steady
 
 # Runs ANALYZE again and again, with no index and no change to the data, and times the queries after each. About 45 min.
 job-analyze: up

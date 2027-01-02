@@ -861,7 +861,7 @@ which showed more gain than the application's own traffic got.
 - Conclusion: on TPC-H the decisions repeat. The counts of right and missed move with the truth's labels, not
   with what the checks did.
 
-## 2027-01-02: how far query times move when only ANALYZE is run (not yet run)
+## 2027-01-02: how far query times move when only ANALYZE is run
 
 - Commit: the one saved in each record.
 - Question: on the laptop and PostgreSQL 18, how much do the workload's 31 queries move between samples of the
@@ -873,6 +873,45 @@ which showed more gain than the application's own traffic got.
   1. At least 3 of the 31 queries differ 3 times or more.
   2. For each of those, the planner's cost moves by less than 5%.
   3. 29a or 30a is one of them.
+- Runs and results ([records](results/job-analyze-20270102-174733.jsonl)): laptop, PostgreSQL 18.7, commit
+  2aeb41a, 310 timings. 4 of 31 queries differ 3 times or more between the 10 samples:
+
+  | Query | Fastest | Slowest | Plans seen in 10 samples | Planner's cost moved |
+  |---|---|---|---|---|
+  | 30a | 2.2 s | over 120 s (stopped) | 6 | 0.1% |
+  | 29a | 2.6 s | 25.9 s | 10 | 0.2% |
+  | 11a | 0.26 s | 1.9 s | 2 | 0.1% |
+  | 26a | 2.0 s | 7.9 s | 6 | 0.05% |
+
+  27a differs 2.7 times. The other 26 differ less than 2 times.
+- Predictions: all three held.
+- Conclusion: a few queries move a long way on the draw of statistics alone, and the planner puts almost the same
+  cost on plans whose times are far apart. An index's effect on this workload cannot be measured without saying
+  which statistics it was measured under.
+
+## 2027-01-02: Join Order Benchmark with the statistics held still (written before the run)
+
+- Commit: the one saved in each record.
+- Question: with the planner's statistics the same for every candidate, and for the checks and the truth alike,
+  what does each check get wrong?
+- Setup: `make job-steady`. As the first run (same [plan](../failure_lab/hybriddb_lab/job_plan.json), checks
+  unchanged since e45311d, 7 rounds, 60 s limit), except:
+  - `ANALYZE` once, after loading, with autovacuum off for the tables. An index is then built and dropped on each,
+    so that the exact row counts are in place from the start.
+  - The truth no longer runs `VACUUM ANALYZE`.
+  - The database is kept between sessions. The run refuses to go on if it is gone.
+  - Each record keeps every query's plan without an added index, to show whether the statistics held.
+- Checked first, in the container on the real data, with no check run: 40 candidate indexes built and dropped one
+  after another, and no query's plan without them moved.
+- Known limit: this is one draw of the statistics, whatever the first `ANALYZE` gives. The results are for that
+  draw. It is reported beside the first run, not in place of it.
+- Predictions (informed by the first run and the study above):
+  1. Every query keeps its plan without an added index, for all candidates.
+  2. At most 10 indexes are unclear (21 in the first run).
+  3. Rehearse and watch keeps at most 2 indexes that hurt or make no difference.
+  4. Rehearse and watch misses at least one index that helps.
+  5. The live check alone leaves at least one index that hurts in place.
+  6. Rehearsal gives no answer for at least 5 candidates.
 - Runs and results:
 - Conclusion:
 
