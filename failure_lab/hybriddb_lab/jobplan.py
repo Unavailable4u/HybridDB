@@ -3,6 +3,7 @@
 `python3 -m hybriddb_lab.jobplan QUERIES_FOLDER PROBE.jsonl` prints the plan kept in job_plan.json. It reads the
 query texts, the times `make job-probe` recorded for them with no extra index, and the tables' row counts."""
 import ast
+import hashlib
 import json
 import math
 import os
@@ -84,6 +85,30 @@ def make_plan(queries: dict[str, str], probe_ms: dict[str, float | None], rows: 
                            "watch_s": watch_seconds(traffic, counted, probe_ms)})
     random.Random(SEED).shuffle(candidates)
     return {"workload": names, "candidates": candidates}
+
+
+def plan_shape(plan: dict) -> str:
+    """A short name for how a plan runs: its steps, tables and indexes, without costs or row guesses."""
+    def steps(node: dict) -> str:
+        what = "|".join(str(node.get(k, "")) for k in ("Node Type", "Join Type", "Alias", "Index Name"))
+        return f"{what}({','.join(map(steps, node.get('Plans', [])))})"
+    return hashlib.sha256(steps(plan).encode()).hexdigest()[:8]
+
+
+def spreads(records: list[dict]) -> list[dict]:
+    """For each query: how far its time, and the planner's cost for it, moved between samples of statistics.
+    A query stopped for taking too long counts as taking the limit."""
+    found = {}
+    for r in records:
+        found.setdefault(r["query"], []).append(r)
+    result = []
+    for query, rows in found.items():
+        times = [r["ms"] if r["ms"] is not None else r["limit_s"] * 1000 for r in rows]
+        costs = [r["cost"] for r in rows]
+        result.append({"query": query, "samples": len(rows), "plans": len({r["plan"] for r in rows}),
+                       "fastest_ms": min(times), "slowest_ms": max(times), "times": max(times) / min(times),
+                       "cost_spread": max(costs) / min(costs) - 1})
+    return sorted(result, key=lambda s: -s["times"])
 
 
 def table_rows() -> dict[str, int]:

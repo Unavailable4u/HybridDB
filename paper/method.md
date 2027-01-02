@@ -85,6 +85,12 @@ column, timed together. The live check watches all the queries that read the tab
 
 The rules of the checks were frozen at commit e45311d, after two changes to rehearsal that TPC-H results led to.
 
+**Join Order Benchmark.** Primary keys only; the first query of each family, without the two that take over 10 s
+(31 queries). A candidate for every column they filter or join by, except primary keys and tables under 10,000
+rows (41). The truth is the queries that use the column, 7 paired rounds, with a 60 s limit on a statement. The
+candidates, their order and watch times were fixed in [job_plan.json](../failure_lab/hybriddb_lab/job_plan.json)
+before any check ran on the benchmark.
+
 ## Limits of this method
 
 - A query measured more than 1.2 times slower rejects an index, even when the query's plan did not use it, so
@@ -110,3 +116,7 @@ The rules of the checks were frozen at commit e45311d, after two changes to rehe
 - How much an index helps depends on the gap between statements: in one case about 40% back to back and 10% at
   50 ms. Scores use one gap. The rehearsal times its reads back to back.
 - One model has been tried.
+- The truth runs `VACUUM ANALYZE` before each side of each round. On the Join Order Benchmark this re-samples the
+  statistics and changes plans, which makes many labels unclear and lets the truth and a check see different plans.
+- Rehearsal stops a statement at 60 s, and the applier stops a build that waits more than 10 s for a lock. With
+  queries of several seconds, both leave candidates without an answer.

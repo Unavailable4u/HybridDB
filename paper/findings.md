@@ -40,12 +40,36 @@ TPC-H (5 candidates helped):
 4. **The planner's estimate does not stand in for either**: 18 useless indexes kept on our cases, and 4 of 5 good
    ones missed on TPC-H.
 
+## Three runs of TPC-H
+
+Rehearse and watch decided the same way for all 42 candidates in three runs, and so did the planner's estimate.
+Rehearsal alone and the live check alone each changed for one candidate. The truth's labels changed more (12
+candidates), so the counts of "right" and "missed" move while the decisions do not.
+
+## The Join Order Benchmark (one run, predeclared)
+
+40 indexes measured: 5 helped, 6 hurt, 8 made no difference, 21 unclear. Rehearse and watch kept no index the
+truth calls useless or harmful, missed 4 of the 5 good ones, and was right once more than doing nothing. Five of
+six predictions held; the one about the planner's estimate failed.
+
+These are **not** error rates: the measure of truth re-ran `ANALYZE` between timings, which changes plans on this
+data (one query: 2.6 to 46.9 s with nothing else changed). See the [log](experiment-log.md).
+
+What stands without the truth's labels is that the checks often had no answer on slow, unstable queries:
+
+- rehearsal hit its 60 s statement limit for 15 of 40;
+- the applier gave up 5 builds on its 10 s lock timeout;
+- the live check was still waiting for enough reads for 8;
+- and it left a 7.8 times slower index in place, because the slowdown itself cut the reads it was waiting for.
+
 ## What we learned about measuring
 
 - With guessed values, an earlier version of rehearsal kept 20 useless indexes on our cases; with the values the
   application sent, 6.
 - The same index saved far more with queries sent back to back than 20 ms or more apart. Our own first measure
   of truth was wrong for this reason.
+- A procedure that was sound on one benchmark was not on the next: running `ANALYZE` before each timing did no
+  visible harm on TPC-H and redrew the plans on the Join Order Benchmark.
 - On TPC-H, the first rehearsal verified nothing: it averaged the gain over queries that could not use the index.
   Fixing that exposed timing noise: it then verified an index no query used. Our own cases have one read per
   table and could show neither.
@@ -53,8 +77,8 @@ TPC-H (5 candidates helped):
 ## Why this is not yet enough for a paper
 
 - The checks were changed after seeing TPC-H, so TPC-H is a benchmark the system was developed on, not a test of
-  it. The Join Order Benchmark, not yet tried, is to be that test.
-- TPC-H was run once in this version, at one size, without writes.
+  it. The Join Order Benchmark was to be that test, and its truth was disturbed by how it was measured.
+- TPC-H was run at one size, without writes.
 - Our own cases use one table of 200,000 rows and were written by the system's author. Three runs of a case are
   not three independent cases.
 - One machine, one PostgreSQL version, one kind of index. No existing index tool to compare with.

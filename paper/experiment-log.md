@@ -796,6 +796,83 @@ which showed more gain than the application's own traffic got.
   4. Rehearse and watch keeps a useless or harmful index for at most 3 candidates.
   5. Rehearse and watch misses at least one index that helps.
   6. The live check alone is still "watching", or could not build, for at least 2 candidates.
+- Commit of the run: 752eedb, PostgreSQL 18.7, one session of about 15 h.
+- Runs and results ([records](results/job-frozen.jsonl)): 40 of 41 candidates measured. `movie_info(info)` cannot
+  have a B-tree index: an entry would need 9392 bytes and the most is 8191. By the truth, 5 help, 6 hurt, 8 make
+  no difference and 21 are unclear.
+
+  | Policy | Right | Kept a useless index | Missed a good one | Unclear | Built for nothing |
+  |---|---|---|---|---|---|
+  | Do nothing | 14 | 0 | 5 | 21 | 0 |
+  | Apply directly | 5 | 14 | 0 | 21 | 14 |
+  | Planner's estimate | 14 | 0 | 5 | 21 | 0 |
+  | Rehearsal alone | 15 | 1 | 3 | 21 | 1 |
+  | Live check alone | 14 | 4 | 1 | 21 | 14 |
+  | Rehearsal and live check | 15 | 0 | 4 | 21 | 1 |
+
+  (3 of the live check's 14 were builds it gave up part way.)
+- The checks often gave no answer:
+  - Rehearsal: 15 of 40 `not_tested`, each a statement stopped at its 60 s limit. Its times in the copy ran about
+    twice the application's for the same query (7a: 10 s against 4.5 s), probably the cost of `EXPLAIN ANALYZE`.
+  - Applier: 5 builds given up on its 10 s lock timeout, as a build waits for the queries already running.
+  - Live check: 8 still `watching`, without 50 matching reads on each side.
+- Predictions: 1 held as labelled (5 help), but 21 unclear leave it unsettled. 2 held. **3 failed**: neither the
+  planner's estimate nor rehearse and watch kept any index the truth calls useless or harmful. 4 held (0). 5 held
+  (4 missed). 6 held (13).
+- Cases worth keeping:
+  - `title(title)` (7.8 times slower) and `keyword(keyword)` (2.8 times): the live check alone left both in place.
+    It had 8 and 38 of its 50 reads. A slower query sends fewer calls, so harm can starve this check.
+    (`title(title)` was also at the 600 s cap on watching, with little to spare.)
+  - `movie_keyword(keyword_id)`: rehearsal verified it; the truth is 1.9 times slower. Query 30a went from 2 s to
+    24 s and was not among the 5 replayed. The live check removed it.
+  - `movie_link(linked_movie_id)`: helps (0.32) and rehearsal verified it. The live check removed it because a
+    query got more than 1.2 times slower; in the truth 33a went from 315 to 380 ms and 7a from 4.9 to 1.2 s.
+  - Rehearsal's 3 misses (`complete_cast(subject_id)`, `complete_cast(movie_id)`, `char_name(name)`) were all
+    `not_tested`.
+- **A fault in the measure of truth.** It ran `VACUUM ANALYZE` before each side of each round, as the TPC-H runs
+  did. Here that changes the plans. With no index at all, the same query's median differed between candidates:
+  29a from 2.5 to 27.7 s, 30a from 2.0 to 31.2 s. Seen again in the container (PostgreSQL 16) with only `ANALYZE`
+  run between timings: 29a 2.6 to 46.9 s, 30a 2.3 to 35.7 s, 26a 2.0 to 9.7 s, 11a 0.3 to 2.1 s, while the
+  planner's cost moved by under 0.3%. So:
+  - many of the 21 unclear labels come from the procedure, not from the indexes;
+  - candidates did not start from the same statistics, as each one's truth re-sampled them for the next;
+  - a check and the truth could be looking at different plans, so a disagreement is not always the check's error.
+  PostgreSQL's documentation says [plans can change after `ANALYZE`](https://www.postgresql.org/docs/18/sql-analyze.html),
+  and calls it rare. It is not a new finding. The statistics should have been held still, or the truth measured
+  over several samples on purpose.
+- Conclusion: the numbers stand as the predeclared run, but they are not error rates of the checks. What does
+  not depend on the truth's labels is how often the checks could not answer. Rehearse and watch was right once
+  more than doing nothing.
+
+## 2027-01-02: TPC-H twice more with the frozen checks
+
+- Commit of the run: 71fbdbc (checks unchanged since e45311d).
+- Question: how much can one TPC-H run be trusted? No predictions were written.
+- Runs and results ([records](results/tpch-20261231-194704.jsonl)): 2 more runs of 42 candidates, none failed.
+  Rehearse and watch, right / kept useless / missed / unclear: 36/0/2/4 (the first frozen run), 37/0/1/4, 31/0/1/10.
+- Over the three runs, candidate by candidate:
+  - Rehearse and watch made the same decision for all 42.
+  - The planner's estimate did too.
+  - Rehearsal alone changed for one: `lineitem(l_shipinstruct)`, close to its 20% line.
+  - The live check alone changed for one: `customer(c_nationkey)`. Its false gain did not come back.
+  - The truth's label changed for 12, mostly between "no difference" and "unclear". The same 4 helped in all
+    three; `lineitem(l_receiptdate)` was "helps" once and "unclear" twice.
+- The third run had 10 unclear labels against 4. The cause is not known.
+- Conclusion: on TPC-H the decisions repeat. The counts of right and missed move with the truth's labels, not
+  with what the checks did.
+
+## 2027-01-02: how far query times move when only ANALYZE is run (not yet run)
+
+- Commit: the one saved in each record.
+- Question: on the laptop and PostgreSQL 18, how much do the workload's 31 queries move between samples of the
+  statistics, with no index and no change to the data?
+- Setup: `make job-analyze`: 10 samples; in each, `ANALYZE`, then every query timed on its second run.
+- Seen already: the container run above, on 4 queries picked because they had moved. The predictions are informed
+  by it.
+- Predictions:
+  1. At least 3 of the 31 queries differ 3 times or more.
+  2. For each of those, the planner's cost moves by less than 5%.
+  3. 29a or 30a is one of them.
 - Runs and results:
 - Conclusion:
 

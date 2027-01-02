@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from hybriddb_agent.collector import redact
 from hybriddb_applier.measure import delta, judge_live, judge_unused, kind_of, pair
 from hybriddb_lab.candidates import candidate_columns, searching
-from hybriddb_lab.jobplan import (done_records, make_plan, table_rows, used_columns, watch_seconds)
+from hybriddb_lab.jobplan import (done_records, plan_shape, spreads, make_plan, table_rows, used_columns, watch_seconds)
 from hybriddb_lab.cases import CASES, GRID, SHAPES, Mix, grid_case, read_sql
 from hybriddb_lab.score import (gap_table, built_for_nothing, compare, decisions, interval, judged, label, outcome, relabel,
                                rule, second_cell, stops)
@@ -475,6 +475,20 @@ class JoinOrderPlanTests(unittest.TestCase):
             self.assertGreaterEqual(table_rows()[c["table"]], 10_000)
             self.assertTrue(set(c["queries"]) <= set(c["traffic"]) <= set(plan["workload"]), c)
             self.assertEqual(c["watch_s"], watch_seconds(c["traffic"], c["counted_by_checks"], probe), c)
+
+    def test_a_plan_is_named_by_its_steps_not_its_costs(self):
+        scan = {"Node Type": "Seq Scan", "Alias": "t", "Total Cost": 10}
+        self.assertEqual(plan_shape(scan), plan_shape({**scan, "Total Cost": 99, "Plan Rows": 5}))
+        self.assertNotEqual(plan_shape(scan), plan_shape({**scan, "Node Type": "Index Scan"}))
+        join = {"Node Type": "Hash Join", "Plans": [scan, {**scan, "Alias": "u"}]}
+        self.assertNotEqual(plan_shape(join), plan_shape({**join, "Plans": join["Plans"][::-1]}))
+
+    def test_movement_between_samples_is_summed_up_by_query(self):
+        row = {"query": "1a", "plan": "a", "cost": 100.0, "ms": 2000.0, "limit_s": 120}
+        found = spreads([row, {**row, "plan": "b", "cost": 101.0, "ms": None}, {**row, "query": "2a"}])
+        self.assertEqual([s["query"] for s in found], ["1a", "2a"])
+        self.assertEqual((found[0]["plans"], found[0]["times"]), (2, 60.0))
+        self.assertAlmostEqual(found[0]["cost_spread"], 0.01)
 
     def test_only_finished_candidates_are_skipped_on_starting_again(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:

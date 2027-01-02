@@ -132,6 +132,7 @@ make experiment GUESS=1              # rehearsal guesses its values instead of r
 make tpch-data && make tpch          # TPC-H: every column its queries search by, tried as an index; hours
 make job-data && make job-probe      # Join Order Benchmark: load it and time its queries
 make job                             # the checks on it, candidate by candidate; about a day; `make job-stop`, then again
+make job-analyze                     # how far its query times move when only ANALYZE is run again
 ```
 
 Each run builds its own database (`hybriddb_lab`, dropped afterwards), rehearses and applies with the same

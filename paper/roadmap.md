@@ -27,11 +27,15 @@ get through, and which good ones are stopped by mistake?
 - [x] Run TPC-H again after the fix to which queries rehearsal counts
 - [x] Check the fix to how rehearsal measures, then stop changing the checks (frozen at e45311d)
 - [x] With the checks frozen, run every experiment again (synthetic, grid, TPC-H) for the paper's numbers
-- [ ] Run TPC-H twice more with the frozen checks, to see how much one run can be trusted
+- [x] Run TPC-H twice more with the frozen checks, to see how much one run can be trusted
 - [x] Join Order Benchmark: size it on the laptop, fix the queries, candidates and predictions in advance
-- [ ] Run it (`make job`), the clean test of the frozen checks
+- [x] Run it (`make job`), the clean test of the frozen checks (done; the truth was disturbed by `ANALYZE`)
+- [ ] Measure how far query times move when only `ANALYZE` is run (`make job-analyze`)
+- [ ] Decide: run the Join Order Benchmark again with the statistics held still, reported beside the first run
 - [ ] Later: make rehearsal time its reads as the application sends them (the records show it would have changed
       none of the wrong results so far)
+- [ ] After paper 1's runs, in a new and declared version of the checks: the 60 s rehearsal limit, the 10 s lock
+      timeout of a build, and a live check that leaves a harmful index in place when reads are too few
 - [ ] Baseline: an existing index tool
 - [ ] Measure what the real database pays before a wrong index is removed (time and write cost)
 - [ ] Repeat on a second machine
